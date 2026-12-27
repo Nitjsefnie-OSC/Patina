@@ -1,5 +1,7 @@
 # Agent
 
+> **Status:** planned. None of this is built yet. See [what works today](../README.md#what-works-today).
+
 ## The loop
 
 1. **Clarify.** Turn the request into requirements. Ask about anything that changes the answer, such as load direction, material or mounting. You approve the list.
@@ -10,6 +12,8 @@
 6. **Check.** Run the cheap checks first and stop early if they fail.
 7. **Revise.** Return the failed numbers and where on the part they occurred, then go to step 3.
 8. **Confirm.** Rerun every check at the fine voxel size. Only this run can mark a version as passed.
+
+Simulation joins this loop in M2. The proposed [simulation-driven design](simulation.md) page covers what the agent sees and what it may change.
 
 The loop stops when everything passes, when it reaches your attempt or cost limit, or when three attempts in a row bring no improvement. In the last two cases it explains what is blocking it and offers choices, such as a thicker plate or a different material.
 

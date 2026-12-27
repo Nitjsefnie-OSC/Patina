@@ -1,5 +1,7 @@
 # Roadmap
 
+> **Status:** M0 is in progress. Everything after it is planned. See [what works today](../README.md#what-works-today).
+
 Each milestone ends with something that works and a test that proves it. We don't start the next one until the test passes. Work is tracked in [GitHub milestones](https://github.com/nabeel-w/Patina/milestones), with one or more [epics](https://github.com/nabeel-w/Patina/issues?q=is%3Aissue+label%3Aepic) in each.
 
 ## M0. Foundations
@@ -20,9 +22,14 @@ Three epics:
 
 ## M2. Simulation
 
-Stress and heat solver, validation cases, the two-resolution test and inconclusive results.
+**Proposed.** Patina runs FEA on each design and uses the results to improve it. The full plan is in [simulation](simulation.md).
 
-**Done when** every validation case meets its published error limit, and refining the voxels improves the answer.
+1. **Solve.** Stress and heat on voxels, with loads and supports from named regions.
+2. **Prove.** Validation cases, the two-resolution test and inconclusive results. Nothing after this step starts until it passes.
+3. **Report.** Store result fields and give the agent a short summary ([#88](https://github.com/nabeel-w/Patina/issues/88)).
+4. **Refine.** The agent changes the design using those results, and tries again ([#89](https://github.com/nabeel-w/Patina/issues/89)).
+
+**Done when** every validation case meets its published error limit, finer voxels improve the answer, and the benchmark shows that simulation feedback solves more problems without adding false passes.
 
 ## M3. Desktop app
 
@@ -53,6 +60,7 @@ Optimiser, design comparison, fluid flow, more simulation types, ARM on Windows 
 | A provider changes its subscription terms | Several routes, all using the same tools. Confirm terms in M0 and check again before release |
 | Models write poor PicoGK code | Building blocks, generated API reference, and early measurement by benchmark |
 | Simulation is too slow or uses too much memory | Coarse size while iterating, fine size only to confirm, GPU if needed |
+| The agent games the simulation, for example by moving a load | Loads, supports and limits are locked in the tools |
 | Voxel stress misleads people | Three-state results, published errors, clear limits |
 | Windows sandboxing proves difficult | Approval fallback until it is ready |
 | PicoGK 3.x breaks us | Pinned version and an adapter |

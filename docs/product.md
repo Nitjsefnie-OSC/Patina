@@ -1,5 +1,7 @@
 # Product
 
+> **Status:** planned. No product features are built yet. See [what works today](../README.md#what-works-today).
+
 ## In one sentence
 
 Patina is a workbench where an AI agent designs parts in PicoGK and has to prove, with calculated results, that each part meets its requirements.
@@ -35,6 +37,7 @@ PicoGK is good at shapes that conventional CAD struggles with, such as lattices,
 | Requirements sheet | Every limit has a value, a unit and a check. The agent cannot loosen one without your approval |
 | Design loop | The agent writes, compiles, builds, checks and revises until it passes or reaches your attempt or cost limit |
 | Three levels of checks | See [verification](verification.md) |
+| Simulation-driven refinement (proposed) | The agent uses FEA results to improve a part, and the benchmark shows that this helps. See [simulation](simulation.md) |
 | 3D viewer | Orbit, section cut, and stress or temperature overlay |
 | Parameter sliders | Generated from the model code. Moving one rebuilds the part without an AI call |
 | Version history | Each version stores code, parameters, requirements and results, and can be compared or restored |

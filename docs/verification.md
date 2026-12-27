@@ -1,5 +1,7 @@
 # Verification
 
+> **Status:** planned. No checks are built yet. See [what works today](../README.md#what-works-today).
+
 This is the part of Patina that has to be right. Every check runs as ordinary, tested code, and every result says how it was obtained.
 
 ## Three possible results
@@ -59,6 +61,8 @@ Pipe formulas are only rough guides for gyroid and other lattice channels. Resul
 PicoGK's voxels can be used directly as simulation elements, which removes the meshing step where intricate lattices usually cause trouble.
 
 **Version 1:** linear elastic stress and steady heat conduction. The solver treats each voxel as an eight-node brick and solves iteratively without storing the full matrix, which saves memory. We start on the CPU, inside the worker, and move to the GPU only if measurements show we need to.
+
+The proposed solver interface, materials, loads and the way results guide the next design are described in [simulation](simulation.md).
 
 **Later:** coupled heat and stress, buckling, vibration, and fluid flow.
 

@@ -6,14 +6,15 @@ This file is for agents working **on** Patina. For the design agent **inside** P
 
 ## Current state
 
-**Foundations.** The build works in every language, but there are no features yet. `packages/core`, `packages/protocol`, `worker/` and `sandbox/` are skeletons that only report their versions. `apps/`, `packages/ui` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it.
+**Foundations.** The build works in every language, but there are no features yet. `packages/core`, `packages/protocol`, `worker/` and `sandbox/` are skeletons that only report their versions. `apps/`, `packages/ui` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it. Documents mostly describe **planned** work: never describe a planned feature as working. When you finish one, update "What works today" in the README.
 
 ## Read before you start
 
 | Working on | Read |
 | --- | --- |
 | Anything | The issue, its parent epic, and [docs/decisions.md](docs/decisions.md) |
-| Checks, formulas or simulation | [docs/verification.md](docs/verification.md) |
+| Checks or formulas | [docs/verification.md](docs/verification.md) |
+| Simulation (proposed, not built) | [docs/simulation.md](docs/simulation.md) |
 | Worker, core, sandbox or file formats | [docs/architecture.md](docs/architecture.md) |
 | Agent tools, MCP or model providers | [docs/agent.md](docs/agent.md) |
 | Any interface | [docs/design.md](docs/design.md) |

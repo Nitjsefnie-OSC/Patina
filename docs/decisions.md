@@ -25,6 +25,17 @@
 | 19 | Use .NET 10 | .NET 9 support ended on 10 November 2026. .NET 10 is supported until November 2028 |
 | 20 | Build the subscription routes without waiting for replies from Anthropic and OpenAI | Both follow the published documentation. We change course if an answer requires it |
 
+## Proposed
+
+These are not final. Each is confirmed or changed when its work begins.
+
+| Proposal | Reason | Confirm by |
+| --- | --- | --- |
+| FEA results feed back to the agent, which refines the design | A pass or fail alone doesn't tell the agent what to change | Start of M2 |
+| Build our own voxel solver behind a replaceable interface | Lattices are hard to mesh, and the interface limits the risk | Start of M2 |
+| MFEM is the first fallback | Its BSD licence allows us to include it | After speed tests in M2 |
+| The agent can't change loads, supports or load-carrying regions | It could otherwise pass by changing the problem | Start of M2 |
+
 ## Alternatives we set aside
 
 - **Everything in Rust.** Smaller and faster, but AI provider support is thinner and two interfaces would take longer.

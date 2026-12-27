@@ -1,0 +1,243 @@
+# Simulation-driven design
+
+> **Status: proposed. Nothing on this page is built yet.** It is planned for milestone [M2](roadmap.md#m2-simulation). For what works today, see the [README](../README.md#what-works-today).
+
+Finite Element Analysis (FEA) divides a part into small elements and calculates how it responds to loads. This page plans how Patina will use FEA to improve a design, not only to approve or reject it.
+
+It adds detail to three existing plans and does not replace them: the [design loop](agent.md#the-loop), [level 3 checks](verification.md#level-3-simulation) and the [architecture](architecture.md).
+
+## The loop
+
+```mermaid
+flowchart LR
+  REQ["Requirements<br/>loads, supports, limits"] --> GEN["Agent writes or<br/>edits the model"]
+  GEN --> VOX["PicoGK builds voxels"]
+  VOX --> FAST["Level 1 and 2 checks<br/>geometry and formulas"]
+  FAST -- "fails" --> GEN
+  FAST -- "passes" --> FEA["FEA at coarse size"]
+  FEA --> EVAL["Compare with limits"]
+  EVAL -- "fails: summary of<br/>what, where and by how much" --> GEN
+  EVAL -- "passes" --> FINE["FEA at fine size"]
+  FINE -- "agrees and passes" --> DONE["Version passes"]
+  FINE -- "fails" --> GEN
+  FINE -- "disagrees" --> INC["Inconclusive:<br/>finer voxels or a fillet"]
+  INC --> GEN
+```
+
+1. **Generate.** The agent writes a model and PicoGK turns it into voxels.
+2. **Filter.** Cheap checks run first, so FEA time isn't spent on a part that is already too heavy or too thin.
+3. **Simulate** at the coarse voxel size.
+4. **Evaluate.** Code compares the results with the requirements. The agent does not judge them.
+5. **Feed back.** The agent gets a short summary: which limit failed, by how much, where, and what is nearby.
+6. **Refine.** The agent changes parameters or geometry, and the loop repeats.
+7. **Confirm** at the fine voxel size. Only this can mark a version as passed.
+
+The best version so far is always kept. The loop stops under the [same rules](agent.md#the-loop) as the rest of the design loop.
+
+### What the agent may change
+
+| Allowed | Not allowed |
+| --- | --- |
+| Parameters within their limits | Loads, supports and requirement limits |
+| Shape, thickness, ribs, fillets and lattice | Material, unless the user allows alternatives |
+| Voxel size, within the user's budget | Shrinking or moving a region that carries a load or support |
+
+The last rule matters. Without it, an agent could lower the stress by quietly moving the load. As with every rule, it is [enforced in the tools](agent.md#what-this-means-for-the-design), so it also holds for external agents such as Claude Code.
+
+### Agent or optimiser
+
+The agent is best at changing the design's shape, such as adding a rib. Numerical search is better at tuning known parameters, and uses no tokens. M2 includes the agent loop only. The [optimiser](https://github.com/nabeel-w/Patina/issues/78) comes later and will use the same results.
+
+## What gets evaluated
+
+| Requirement | From the simulation | Planned for |
+| --- | --- | --- |
+| Maximum stress | Peak von Mises stress, with its location | M2 |
+| Safety factor | Yield strength ÷ peak von Mises stress. Ductile materials only | M2 |
+| Deformation | Largest movement, overall or for a named region | M2 |
+| Stiffness | Load ÷ movement at the loaded region | M2 |
+| Maximum temperature | Highest value, overall or for a named region | M2 |
+| Stress from temperature | Combined heat and stress result | M5 |
+| Buckling, vibration, fatigue | Separate analyses | Backlog |
+
+Mass, wall thickness and printability come from [level 1 checks](verification.md#level-1-geometry-and-printability). Every refinement is judged on all requirements, so fixing stress by doubling the mass still fails.
+
+## How it connects to PicoGK
+
+The worker reads PicoGK's voxels through the planned adapter, so the solver doesn't depend on PicoGK directly.
+
+| Step | PicoGK feature | Use |
+| --- | --- | --- |
+| Find solid voxels | `Voxels.GetVoxelDimensions`, `GetVoxelSlice` | One solver element for each solid voxel |
+| Attach loads and supports | `Voxels` for each named region, `BoolIntersect` | Select the elements a region covers |
+| Direction of pressure | `Voxels.vecSurfaceNormal` | Use the smooth surface, not the voxel steps |
+| Store stress and temperature | `ScalarField.SetValue` | One value per voxel |
+| Store movement and heat flow | `VectorField.SetValue` | One vector per voxel |
+| Record settings with the data | `FieldMetadata.SetValue` | Units, load case, solver version |
+| Save everything together | `OpenVdbFile.nAdd`, `SaveToFile` | Geometry and results in one file |
+| Compare with another solver | `Voxels.mshAsMesh` | Surface mesh for a separate meshing tool |
+
+These methods exist in PicoGK 2.4.1. Using them for simulation is untested. LEAP 71's [simulation example](https://github.com/leap71/PicoGK_SimulationExample) stores geometry and physical fields in one VDB file in the same way.
+
+### Size of the problem
+
+The [example bracket](architecture.md#a-patina-model) has a volume of about 40,700 mm³:
+
+| Voxel size | Elements | Voxels across a 1.6 mm lattice wall |
+| --- | --- | --- |
+| 0.5 mm | about 326,000 | 3.2 |
+| 0.25 mm | about 2.6 million | 6.4 |
+
+Halving the voxel size gives eight times as many elements. Under our own rule of [at least four voxels across a wall](verification.md#limits-to-be-honest-about), the coarse run could not give a trusted lattice stress for this part. It would only guide the search. Solver time and memory will be measured in [#49](https://github.com/nabeel-w/Patina/issues/49).
+
+## Choosing a solver
+
+The plan is unchanged: **our own voxel solver first, with CalculiX as an independent comparison.**
+
+| Option | Licence | Good for | Drawback for Patina |
+| --- | --- | --- | --- |
+| **Built-in voxel solver** | Apache-2.0, ours | Lattices, with no meshing step | We must write it and prove it correct |
+| [CalculiX](http://www.dhondt.de/) | GPL-2.0 | Established stress and heat analysis | Needs a mesh, which is hard for lattices |
+| [MFEM](https://github.com/mfem/mfem) | BSD-3-Clause | Fast, flexible C++ library | Large native dependency to build on three platforms |
+| [FEniCSx](https://github.com/FEniCS/dolfinx) | LGPL-3.0 | Research and custom physics | Heavy to package in a desktop app |
+| [SfePy](https://github.com/sfepy/sfepy) | BSD-3-Clause | Easy to read and modify | Adds a Python runtime |
+| [VoxelFEM](https://github.com/MeshFEM/VoxelFEM) | MIT | Closest to our approach, a useful reference | No updates since 2022 |
+
+Licences are as shown on each project's repository in December 2026. We have not run any of these yet. If our own solver proves too slow or inaccurate, MFEM is the first alternative to try, because its licence allows us to include it.
+
+CalculiX's licence differs from ours, so it stays a separate program for development and is **not** shipped with Patina. Comparing against it needs a volume mesh, and [fTetWild](https://github.com/wildmeshing/fTetWild) (MPL-2.0) is a candidate for making one.
+
+### Solver interface
+
+Solvers sit behind one small interface inside the geometry worker, so one can be replaced without changing the agent, the tools or saved projects.
+
+- **In:** solid voxels, voxel size, material, loads, supports and accuracy settings
+- **Out:** result fields, convergence details, solver name and version, time and memory used
+- **Always:** progress, cancel, and a memory estimate before starting
+
+## Material properties
+
+| Property | Unit | Needed for |
+| --- | --- | --- |
+| Density | kg/m³ | Mass, gravity |
+| Young's modulus | MPa | Stress, deformation |
+| Poisson's ratio | none | Stress, deformation |
+| Yield strength | MPa | Safety factor |
+| Thermal conductivity | W/(m·K) | Temperature |
+| Thermal expansion | 1/K | Stress from temperature (M5) |
+
+A proposed format, with values left out on purpose:
+
+```yaml
+name: AlSi10Mg
+condition: laser powder bed, stress relieved
+direction: weakest          # which test direction the values describe
+properties:
+  youngs_modulus: { value: …, unit: MPa, source: … }
+  yield_strength: { value: …, unit: MPa, source: … }
+```
+
+- **Every value needs a source and a condition.** A missing property makes the check inconclusive. Patina never guesses one.
+- **Printed parts are weaker in some directions.** M2 treats materials as the same in all directions and uses the weakest published value. Direction-dependent materials would come later.
+- **Units are converted in one place.** The solver works in mm, N and MPa, which makes its matching unit of mass the tonne. A density entered in kg/m³ must be multiplied by 10⁻¹². Mistakes here are easy to make and hard to notice, so this gets its own tests.
+
+The starter list is tracked in [#26](https://github.com/nabeel-w/Patina/issues/26).
+
+## Boundary conditions
+
+Loads and supports attach to **named regions** in the model, so they follow the geometry as it changes. They are written in `requirements.yaml` and approved by the user.
+
+| Type | Example | Applied as | Planned for |
+| --- | --- | --- | --- |
+| Fixed support | Bolt hole | No movement in chosen directions | M2 |
+| Force | 500 N on a shelf face | Shared across the region by area | M2 |
+| Pressure | Fluid on a wall | Along the smooth surface normal | M2 |
+| Gravity or acceleration | Part's own weight | From density | M2 |
+| Fixed temperature | Cooled face | Set value | M2 |
+| Heat flow, convection | Heated face, air cooling | Across the region | M2 |
+| Bolt preload, contact | Clamped joint | Needs a more advanced solver | Not planned |
+
+Checks before every run:
+
+1. Every region exists and contains solid voxels.
+2. Supports stop the part from sliding or spinning freely.
+3. The total applied force equals the requested force at every voxel size. This matters because a stepped voxel surface has more area than the real one.
+4. Loads and supports don't overlap.
+
+If one fails, the run doesn't start and the agent gets a clear error. Several load cases can be defined, and a design must pass all of them.
+
+## Handling results
+
+### Status
+
+| Status | Meaning | Effect |
+| --- | --- | --- |
+| Pass, fail | Trusted result | Counts |
+| Inconclusive | Ran, but the answer can't be trusted | Never counts as a pass |
+| Error | Didn't finish: out of memory, didn't converge, bad setup | Not a judgement on the design |
+| Out of date | Model, parameters or requirements changed since | Must be rerun |
+
+### What is stored
+
+Results join the existing [version folder](architecture.md#projects-on-disk):
+
+```text
+versions/0005/
+  results.json         status, values, limits, locations, settings, input hash
+  simulation/
+    shelf-load.vdb     geometry, stress and movement for one load case
+```
+
+The input hash covers voxels, material, loads, supports, solver version and settings. A matching hash means a result can be reused. Fields can be large, so by default they are kept for the latest and passing versions only. They can always be recalculated.
+
+### What the agent sees
+
+Full fields would be millions of numbers. The agent gets a summary instead. The values here are invented to show the format:
+
+```json
+{
+  "load": "shelf load",
+  "status": "fail",
+  "voxel_size_mm": 0.5,
+  "checks": [
+    {
+      "check": "safety_factor", "value": 1.6, "min": 2.0, "status": "fail",
+      "peak": { "stress_mpa": 143, "at_mm": [5.0, 20.0, 5.5], "near": "inner corner of upright plate" }
+    },
+    { "check": "max_movement", "value_mm": 0.21, "max_mm": 0.5, "status": "pass" }
+  ],
+  "underused": ["base plate, far edge: below 5% of allowed stress"],
+  "since_last_version": { "safety_factor": "+0.3", "mass_g": "+4.1" }
+}
+```
+
+- **Where** uses region and building-block names, because coordinates alone mean little to a language model.
+- **Underused areas** show where material could be removed.
+- **Change since the last version** shows whether the last edit helped.
+- Models that accept images can also ask for a stress picture.
+
+People see the same data as [overlays in the desktop app](design.md#desktop), planned for M3.
+
+## Building it
+
+| Order | Work | Issue |
+| --- | --- | --- |
+| 1 | Named regions and materials (M1) | [#20](https://github.com/nabeel-w/Patina/issues/20), [#26](https://github.com/nabeel-w/Patina/issues/26) |
+| 2 | Stress solver, loads and supports | [#42](https://github.com/nabeel-w/Patina/issues/42), [#43](https://github.com/nabeel-w/Patina/issues/43) |
+| 3 | Stress, safety factor and movement | [#44](https://github.com/nabeel-w/Patina/issues/44) |
+| 4 | Heat solver | [#45](https://github.com/nabeel-w/Patina/issues/45) |
+| 5 | Two-resolution test and validation cases | [#46](https://github.com/nabeel-w/Patina/issues/46), [#47](https://github.com/nabeel-w/Patina/issues/47) |
+| 6 | Result storage and agent summary | [#88](https://github.com/nabeel-w/Patina/issues/88) |
+| 7 | Refinement loop | [#89](https://github.com/nabeel-w/Patina/issues/89) |
+| 8 | CalculiX comparison, speed measurements | [#48](https://github.com/nabeel-w/Patina/issues/48), [#49](https://github.com/nabeel-w/Patina/issues/49) |
+
+The solver must pass its validation cases before the refinement loop is used for real designs. An agent guided by a wrong solver would confidently produce a bad part.
+
+**We will know it works** when the benchmark shows that simulation feedback solves more problems than the same agent without it, with no increase in false passes.
+
+## Open questions
+
+- Is a CPU solver fast enough for several refinements in one sitting?
+- Is a text summary enough, or do agents do noticeably better with stress images?
+- How many attempts does a typical bracket need? This sets the default limit.
+- Can the coarse run reliably rank designs, even when its stress values can't be trusted?
