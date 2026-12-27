@@ -1,0 +1,157 @@
+# Architecture
+
+## Overview
+
+Patina is three programs that talk to each other. Splitting them this way means a crash in generated code cannot take down the app.
+
+```mermaid
+flowchart TB
+  GUI["Desktop app<br/>Tauri · Next.js · shadcn"]
+  TUI["Terminal app<br/>OpenTUI"]
+  MCP["Other agents<br/>via MCP"]
+  CORE["Core<br/>TypeScript on Bun<br/>agent loop · providers · projects"]
+  WORKER["Geometry worker<br/>C# / .NET<br/>compile · checks · solver"]
+  RUN["Sandboxed run<br/>one process per build<br/>generated code + PicoGK"]
+  LLM["AI models<br/>cloud or local"]
+
+  GUI --> CORE
+  TUI --> CORE
+  MCP --> CORE
+  CORE <--> LLM
+  CORE --> WORKER
+  WORKER --> RUN
+```
+
+| Part | Language | Why |
+| --- | --- | --- |
+| Core | TypeScript, Bun | Best coverage of AI providers. Shares types with both interfaces |
+| Terminal app | TypeScript, OpenTUI | Used in production by OpenCode, with binaries for all our platforms |
+| Desktop app | Tauri 2, Next.js, shadcn, Tailwind | Small native shell around a web interface |
+| Geometry worker | C#, .NET 9 | PicoGK's own language, so the agent can use its API, docs and examples directly |
+| Sandbox launcher | Rust | Direct access to each system's isolation features |
+
+## What we have tested
+
+A small trial on an Apple Silicon Mac with PicoGK 2.4.1 and .NET 9:
+
+| Question | Result |
+| --- | --- |
+| Does PicoGK run without opening a window? | Yes, using `new Library(voxelSize)` |
+| Is volume accurate? | A 10 mm radius sphere at 0.5 mm voxels measured 4182.4 mm³. Exact is 4188.8, so the error is 0.15% |
+| Can we compile generated C# while running? | Yes. A small script compiled and ran in 383 ms |
+| Are compile errors useful to an agent? | Yes. An invented method returned its position, error code and a clear message |
+| How long does a lattice bracket take? | The example below built in 0.24 s at 0.5 mm voxels and 1.0 s at 0.25 mm |
+
+These are single runs on one machine. Windows and Linux are untested.
+
+## A Patina model
+
+The agent writes a class that builds a part. Fields marked `[Param]` become sliders. This example was compiled and run in the trial. `IDesign` and `[Param]` are ours; the rest is PicoGK.
+
+```csharp
+public sealed class Bracket : IDesign
+{
+    [Param("Plate thickness", Unit = "mm", Min = 3, Max = 10)] public float Plate = 5f;
+    [Param("Gyroid cell",     Unit = "mm", Min = 5, Max = 20)] public float Cell  = 10f;
+    [Param("Gyroid wall",     Unit = "mm", Min = 1, Max = 4)]  public float Wall  = 1.6f;
+
+    public Voxels Build(Library lib)
+    {
+        var part = Box(lib, new(0, 0, 0), new(60, 40, Plate));       // base plate
+        part.BoolAdd(Box(lib, new(0, 0, 0), new(Plate, 40, 60)));    // upright plate
+
+        var web = Box(lib, new(Plate, 0, Plate), new(35, 40, 35));   // lattice-filled web
+        web.IntersectImplicit(new Gyroid(Cell, Wall));
+        part.BoolAdd(web);
+        return part;
+    }
+}
+```
+
+`Box` and `Gyroid` are short helpers that Patina will supply. Models will also mark named regions, such as "bolt holes" or "load face", so that loads attach to the geometry instead of being picked by hand.
+
+## Projects on disk
+
+A project is an ordinary folder that works with Git and can be opened without Patina.
+
+```text
+bracket/
+  patina.yaml            name, material, process, voxel sizes
+  requirements.yaml      limits and load cases
+  model/Bracket.cs       the current model
+  versions/
+    0005/
+      model/             exact code for this version
+      params.json        parameter values
+      results.json       every check, its value, method and inputs
+      part.vdb           voxels
+      preview.png
+  .patina/session.db     chat and tool history (not committed)
+```
+
+Requirements are plain text:
+
+```yaml
+loads:
+  - name: shelf load
+    region: load_face
+    force: [0, 0, -500]     # N
+supports:
+  - region: bolt_holes
+    fixed: all
+requirements:
+  - { check: mass,            max: 120, unit: g }
+  - { check: safety_factor,   min: 2.0, load: shelf load }
+  - { check: min_wall,        min: 1.5, unit: mm }
+  - { check: overhang_angle,  min: 45,  unit: deg }
+```
+
+Each result records the PicoGK version, voxel size, solver version and a hash of the inputs. Two results are comparable only when those match.
+
+## Running generated code safely
+
+Patina compiles and runs code written by an AI model, on your computer. That code could be wrong or, if a prompt was tampered with, hostile. So:
+
+1. **Separate process.** Every build runs in its own process, which is stopped if it exceeds its time or memory limit.
+2. **System sandbox.** No network, and write access only to that version's folder. We plan to use Seatbelt on macOS, Bubblewrap on Linux and AppContainer on Windows.
+3. **Code screening.** File, network, process and reflection APIs are rejected at compile time. This catches mistakes and gives the agent a clear error. It is **not** a security boundary.
+4. **Approval fallback.** Where the system sandbox is unavailable, Patina shows the code and asks before running it.
+
+API keys are stored in the system keychain and never reach the geometry worker.
+
+## How the parts communicate
+
+- The interfaces and the core exchange JSON-RPC messages. The desktop app starts the core as a bundled Tauri sidecar and talks to it over standard input and output, so no network port is opened.
+- Meshes and simulation results are written to files and loaded by path. They are too large to send as messages.
+- Preview meshes are simplified for display. Checks always use the full voxels.
+
+## Packaging
+
+- PicoGK, .NET and the core are bundled. Users should not need to install .NET.
+- The desktop interface is a static Next.js export, which Tauri requires. It therefore has no API routes or server actions, and that logic lives in the core.
+- Generated C# needs .NET's reference assemblies at run time, so the worker will probably ship as a folder rather than a single file. To confirm in the first milestone.
+- macOS and Windows builds need code signing before a public release.
+
+## Depending on PicoGK
+
+PicoGK 2.x has moved to [maintenance mode](https://github.com/leap71/PicoGK.Legacy). Its successor, [PicoGK.Core](https://github.com/leap71/PicoGK.Core), currently says "do not use yet". So:
+
+- we pin PicoGK 2.4.1
+- checks and the solver read voxels through a small adapter instead of calling PicoGK directly
+- we revisit the move to 3.x when it has a stable release
+
+[picovoxel](https://github.com/taucad/picovoxel), a community build of PicoGK in WebAssembly, is worth watching. It could bring ARM support and stronger isolation, but it is new, unofficial and does not include the C# ShapeKernel library.
+
+## Planned repository layout
+
+```text
+apps/desktop/        Tauri and Next.js
+apps/tui/            terminal app
+packages/core/       agent loop, providers, projects
+packages/protocol/   shared message types
+packages/ui/         shadcn components and theme
+worker/              C# worker, checks and solver
+sandbox/             Rust launcher
+bench/               design problems and validation cases
+docs/
+```

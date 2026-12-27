@@ -1,0 +1,80 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo.svg">
+    <img src="docs/assets/logo-light.svg" alt="Patina logo" width="132">
+  </picture>
+</p>
+
+<h1 align="center">Patina</h1>
+
+<p align="center">
+  <b>Describe a part. Get geometry that has been checked against your requirements.</b><br>
+  An open-source AI workbench for computational engineering, built on <a href="https://picogk.org">PicoGK</a>.
+</p>
+
+<p align="center">
+  <a href="docs/product.md">Product</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/verification.md">Verification</a> ·
+  <a href="docs/design.md">Design</a> ·
+  <a href="docs/roadmap.md">Roadmap</a>
+</p>
+
+> [!NOTE]
+> **Status: design stage.** There is nothing to install yet. The documents here describe what we are building, and the images are mock-ups.
+
+![Mock-up of the Patina desktop app: chat on the left, a lattice bracket in the centre, a requirements table on the right](docs/assets/mockup-gui.png)
+
+## The idea
+
+AI models can write geometry code. They are much worse at knowing whether the part will hold.
+
+Patina closes that loop. You state what the part must do, the agent writes a PicoGK model, and ordinary code measures the result. When a check fails, the agent gets the numbers and tries again.
+
+```text
+ requirements ──▶ agent writes C# ──▶ PicoGK builds voxels ──▶ checks measure the part
+      ▲                  ▲                                               │
+      │                  └──────────── fail: here are the numbers ◀──────┤
+      └── you adjust                                                     └──▶ pass: export + report
+```
+
+**The model never marks its own work.** It can propose checks. It cannot decide that one passed.
+
+## What it will do
+
+- **Work with the model you already have.** Anthropic, OpenAI, Amazon Bedrock, OpenRouter, Vercel AI Gateway, Ollama, or any OpenAI-compatible local server.
+- **Check designs at three levels.** Geometry and printability, engineering formulas, then stress and heat simulation run directly on the voxels.
+- **Keep every version.** Code, parameters, requirements and results are saved together, so any part can be rebuilt.
+- **Give you sliders.** Parameters in the model become controls, with no AI call needed to change one.
+- **Run as a desktop app or in the terminal,** using the same projects and the same engine.
+
+![Mock-up of the Patina terminal interface](docs/assets/mockup-tui.png)
+
+## Where it starts
+
+Lightweight brackets and lattice parts first, because their behaviour can be checked against textbook answers. Heat exchangers come next.
+
+## Platforms
+
+macOS on Apple Silicon, Windows x64 and Linux x64. These are the platforms PicoGK ships native binaries for. ARM builds for Windows and Linux are planned for later.
+
+## Read next
+
+| Document | What it covers |
+| --- | --- |
+| [Product](docs/product.md) | Who it is for, features, and what is out of scope |
+| [Architecture](docs/architecture.md) | Processes, languages, sandboxing, file formats |
+| [Agent](docs/agent.md) | The design loop, tools, and model providers |
+| [Verification](docs/verification.md) | Every check, its formula, and its limits |
+| [Design](docs/design.md) | Logo, colours, screens and terminal layout |
+| [Roadmap](docs/roadmap.md) | Milestones and what finishes each one |
+| [Landscape](docs/landscape.md) | Similar projects and what we learned from them |
+| [Decisions](docs/decisions.md) | Choices made, why, and what is still open |
+
+## Safety
+
+Patina's results are engineering estimates, not certification. Have a qualified engineer review and physically test any part whose failure could hurt someone.
+
+## Credits and licence
+
+Patina is an independent project. It is not affiliated with or endorsed by LEAP 71, who created PicoGK. Licensed under [Apache-2.0](LICENSE).
