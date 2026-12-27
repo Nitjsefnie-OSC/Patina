@@ -23,12 +23,23 @@ Patina is at the design stage, so the most useful contributions right now are id
 
 Pick a task whose blockers are closed, and comment on it before you start.
 
+## Setting up
+
+You need [Bun](https://bun.sh) 1.4.4 or later and Node 22 or later. macOS also needs the Xcode command line tools, and Linux needs a C compiler.
+
+```sh
+bun run setup   # installs .NET, Rust and packages inside this folder
+bun run test
+```
+
+Everything goes into `.tools`, so deleting the folder removes it all. Setup has only been tried on macOS and Linux so far.
+
 ## Making a change
 
 1. Create a branch from `main`. Direct pushes to `main` are blocked.
 2. Make the change and add a line under **Unreleased** in the [changelog](CHANGELOG.md). If users won't notice the change, use the `no changelog` label instead.
-3. Run `node --test scripts/*.test.mjs`, `node scripts/changelog.mjs check` and `node scripts/check-links.mjs`.
-4. Open a pull request. The **Checks** and **Changelog** jobs must pass before it can be squash-merged.
+3. Run `bun run check` and `bun run test`.
+4. Open a pull request. The **Checks** and **Changelog** jobs must pass before it can be merged. Use whichever merge method keeps the history clearest.
 
 If you work with a coding agent, it should read [AGENTS.md](AGENTS.md) first.
 

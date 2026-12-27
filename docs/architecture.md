@@ -27,12 +27,12 @@ flowchart TB
 | Core | TypeScript, Bun | Best coverage of AI providers. Shares types with both interfaces |
 | Terminal app | TypeScript, OpenTUI | Used in production by OpenCode, with binaries for all our platforms |
 | Desktop app | Tauri 2, Next.js, shadcn, Tailwind | Small native shell around a web interface |
-| Geometry worker | C#, .NET 9 | PicoGK's own language, so the agent can use its API, docs and examples directly |
+| Geometry worker | C#, .NET 10 | PicoGK's own language, so the agent can use its API, docs and examples directly |
 | Sandbox launcher | Rust | Direct access to each system's isolation features |
 
 ## What we have tested
 
-A small trial on an Apple Silicon Mac with PicoGK 2.4.1 and .NET 9:
+A small trial on an Apple Silicon Mac with PicoGK 2.4.1 and .NET 9. The sphere test was repeated on .NET 10 with the same result:
 
 | Question | Result |
 | --- | --- |

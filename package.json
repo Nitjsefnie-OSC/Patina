@@ -1,0 +1,26 @@
+{
+  "name": "patina",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "setup": "bun scripts/setup.ts",
+    "build": "bun scripts/dev.ts build",
+    "check": "bun scripts/dev.ts check",
+    "test": "bun scripts/dev.ts test",
+    "format": "bun scripts/dev.ts format"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}

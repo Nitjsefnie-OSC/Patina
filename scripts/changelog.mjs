@@ -14,14 +14,16 @@ const visible = (text) => text.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\
 
 export function parse(text) {
   const sections = [];
-  visible(text).split("\n").forEach((line, i) => {
-    if (line.startsWith("## ")) {
-      const m = line.match(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/);
-      sections.push({ name: m?.[1], date: m?.[2], line: i + 1, body: [], valid: Boolean(m) });
-    } else if (sections.length && !LINK.test(line)) {
-      sections.at(-1).body.push(line);
-    }
-  });
+  visible(text)
+    .split("\n")
+    .forEach((line, i) => {
+      if (line.startsWith("## ")) {
+        const m = line.match(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/);
+        sections.push({ name: m?.[1], date: m?.[2], line: i + 1, body: [], valid: Boolean(m) });
+      } else if (sections.length && !LINK.test(line)) {
+        sections.at(-1).body.push(line);
+      }
+    });
   return sections;
 }
 
@@ -66,7 +68,8 @@ export function check(text) {
     }
     if (!s.date) errors.push(`Line ${s.line}: version ${s.name} needs a date.`);
     if (!s.body.some((l) => l.startsWith("- "))) errors.push(`Line ${s.line}: version ${s.name} has no entries.`);
-    if (previous && compare(previous, s.name) <= 0) errors.push(`Line ${s.line}: versions must run from newest to oldest.`);
+    if (previous && compare(previous, s.name) <= 0)
+      errors.push(`Line ${s.line}: versions must run from newest to oldest.`);
     previous = s.name;
   }
   return errors;
@@ -83,14 +86,21 @@ export function notes(text, version) {
 export function release(text, version, date) {
   if (!SEMVER.test(version)) throw new Error(`"${version}" is not a valid version. Use 1.2.3 or 1.2.3-beta.1.`);
   notes(text, "Unreleased");
-  const versions = parse(text).map((s) => s.name).filter((n) => SEMVER.test(n ?? ""));
-  if (versions.length && compare(version, versions[0]) <= 0) throw new Error(`${version} must be newer than ${versions[0]}.`);
+  const versions = parse(text)
+    .map((s) => s.name)
+    .filter((n) => SEMVER.test(n ?? ""));
+  if (versions.length && compare(version, versions[0]) <= 0)
+    throw new Error(`${version} must be newer than ${versions[0]}.`);
   const all = [version, ...versions];
   const links = [
     `[Unreleased]: ${REPO}/compare/v${version}...HEAD`,
     ...all.map((v, i) => `[${v}]: ${REPO}/${all[i + 1] ? `compare/v${all[i + 1]}...v${v}` : `releases/tag/v${v}`}`),
   ];
-  const body = text.split("\n").filter((l) => !LINK.test(l)).join("\n").trimEnd();
+  const body = text
+    .split("\n")
+    .filter((l) => !LINK.test(l))
+    .join("\n")
+    .trimEnd();
   return `${body.replace(/^## \[Unreleased\]\s*$/m, `## [Unreleased]\n\n## [${version}] - ${date}`)}\n\n${links.join("\n")}\n`;
 }
 
