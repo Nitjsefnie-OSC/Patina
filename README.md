@@ -52,7 +52,8 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 | Searchable PicoGK reference for agents, with compiled examples | **Built**. `patina build` uses it to suggest real names under compile errors |
 | Starter material list, with a source for every value | **Built**, not yet used by any check |
 | Structural formulas, tested against published examples | **Built**, not yet used by any check |
-| Reading, validating and approving `requirements.yaml` | **Built**, as a library with tests. No command or interface uses it yet |
+| Reading, validating and approving `requirements.yaml` | **Built**, as a library with tests. Agents can propose changes over MCP, but there is no command to approve them yet |
+| Agent tools over MCP, for Claude Code and other agents | **Started**. `patina mcp` offers six of the nine tools, tested with the MCP SDK's client but not yet with Claude Code |
 | Design loop, checks and AI connections | Planned, [M1](docs/roadmap.md#m1-design-loop) |
 | FEA, and refining designs from its results | Proposed, [M2](docs/roadmap.md#m2-simulation) |
 | Desktop app | Planned, [M3](docs/roadmap.md#m3-desktop-app) |
