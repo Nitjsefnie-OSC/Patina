@@ -45,6 +45,7 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 | | Status |
 | --- | --- |
 | Project structure, automated checks and release workflow | **Built** |
+| Messages between the core and the geometry worker | **Built**, but nothing sends them yet |
 | Running PicoGK without a window, on macOS, Windows and Linux | **Built**, as a test only |
 | Starter material list, with a source for every value | **Built**, not yet used by any check |
 | Structural formulas, tested against published examples | **Built**, not yet used by any check |
