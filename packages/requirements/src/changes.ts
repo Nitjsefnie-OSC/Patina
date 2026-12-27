@@ -11,6 +11,7 @@ import {
   type RequirementsError,
   requirementKey,
   type Support,
+  type Vector,
   type VectorQuantity,
 } from "./parse.ts";
 
@@ -21,8 +22,11 @@ export interface Change {
   item: string;
   /** One line a person can read before approving. */
   description: string;
-  /** For requirement limits: whether a design would find the new requirements easier or harder to pass. */
-  direction?: "looser" | "stricter";
+  /**
+   * Whether a design would find the new requirements easier or harder to pass. "unclear" marks a change whose effect
+   * can't be judged without a simulation, such as a load moved to another region, so a person should look closely.
+   */
+  direction?: "looser" | "stricter" | "unclear";
 }
 
 export interface Proposal {
@@ -35,6 +39,8 @@ export interface Proposal {
   baseHash: string;
   /** The complete proposed file. */
   text: string;
+  /** SHA-256 of `text`. Approval must name it, so what is applied is what the user was shown. */
+  textHash: string;
   changes: Change[];
 }
 
@@ -124,24 +130,35 @@ export function proposeChange(input: {
       reason: input.reason.trim(),
       baseHash: hashText(input.approvedText),
       text: input.proposedText,
+      textHash: hashText(input.proposedText),
       changes: diffRequirements(base.value, proposed.value),
     },
   };
 }
 
 /**
- * Applies a proposal. Only the user's own approval should reach this. It refuses a proposal whose
- * base no longer matches the approved file, and works out the changes again rather than trusting the
- * ones stored with the proposal.
+ * Applies a proposal. Only the user's own approval should reach this, and it must name the hash of the proposed text
+ * the user was shown, so a proposal edited after it was shown can't be applied. It also refuses a proposal whose base
+ * no longer matches the approved file, or whose stored changes don't match the text.
  */
 export function approveProposal(input: {
   approvedText: string;
   proposal: Proposal;
+  /** The `textHash` of the proposal as it was shown to the user. */
+  shownTextHash: string;
   approvedBy: string;
   now?: Date;
   options?: ParseOptions;
 }): ApproveResult {
   const options = input.options ?? {};
+  const actualTextHash = hashText(input.proposal.text);
+  if (actualTextHash !== input.shownTextHash || actualTextHash !== input.proposal.textHash) {
+    return {
+      ok: false,
+      problem: "The proposal has changed since it was shown, so this approval doesn't cover it.",
+      fix: "Show the proposal again and approve what it says now, or reject it.",
+    };
+  }
   const beforeHash = hashText(input.approvedText);
   if (beforeHash !== input.proposal.baseHash) {
     return {
@@ -159,6 +176,15 @@ export function approveProposal(input: {
       fix: "Reject this proposal and ask for a corrected one.",
     };
   }
+  const changes = diffRequirements(base.value, proposed.value);
+  if (JSON.stringify(changes) !== JSON.stringify(input.proposal.changes)) {
+    return {
+      ok: false,
+      problem:
+        "The changes listed with this proposal don't match its text, so the user may have been shown the wrong ones.",
+      fix: "Reject this proposal and ask for a new one.",
+    };
+  }
   return {
     ok: true,
     text: input.proposal.text,
@@ -171,20 +197,27 @@ export function approveProposal(input: {
       decidedBy: input.approvedBy,
       decidedAt: (input.now ?? new Date()).toISOString(),
       beforeHash,
-      afterHash: hashText(input.proposal.text),
-      changes: diffRequirements(base.value, proposed.value),
+      afterHash: actualTextHash,
+      changes,
     },
   };
 }
 
-/** Records that a proposal was turned down. The approved file is unchanged. */
+/**
+ * Records that a proposal was turned down. The approved file is unchanged. The changes are worked out again from the
+ * text, so the record doesn't repeat ones that were edited; they are empty if either file no longer validates.
+ */
 export function rejectProposal(input: {
   approvedText: string;
   proposal: Proposal;
   rejectedBy: string;
   now?: Date;
+  options?: ParseOptions;
 }): ApprovalRecord {
   const hash = hashText(input.approvedText);
+  const base = readBase(input.approvedText, input.options ?? {});
+  const proposed =
+    typeof input.proposal.text === "string" ? parseRequirements(input.proposal.text, input.options ?? {}) : undefined;
   return {
     decision: "rejected",
     proposalId: input.proposal.id,
@@ -195,8 +228,28 @@ export function rejectProposal(input: {
     decidedAt: (input.now ?? new Date()).toISOString(),
     beforeHash: hash,
     afterHash: hash,
-    changes: input.proposal.changes,
+    changes: base.ok && proposed?.ok ? diffRequirements(base.value, proposed.value) : [],
   };
+}
+
+/** Checks that something read from disk has the shape of a proposal, so a damaged file gives a clear error. */
+export function readProposal(
+  value: unknown,
+  expectedId: string,
+): { ok: true; proposal: Proposal } | { ok: false; problem: string; fix: string } {
+  const fail = (what: string) => ({
+    ok: false as const,
+    problem: `The proposal file for "${expectedId}" is damaged: ${what}.`,
+    fix: "Reject it and ask for a new proposal.",
+  });
+  if (typeof value !== "object" || value === null) return fail("it isn't a JSON object");
+  const record = value as Record<string, unknown>;
+  for (const key of ["id", "createdAt", "proposedBy", "reason", "baseHash", "text", "textHash"]) {
+    if (typeof record[key] !== "string") return fail(`"${key}" is missing or isn't text`);
+  }
+  if (!Array.isArray(record.changes)) return fail('"changes" is missing or isn\'t a list');
+  if (record.id !== expectedId) return fail("the id inside it doesn't match its file name");
+  return { ok: true, proposal: record as unknown as Proposal };
 }
 
 /** Lists every difference in meaning between two sets of requirements. Comments and formatting are ignored. */
@@ -218,7 +271,17 @@ export function diffRequirements(before: Requirements, after: Requirements): Cha
     });
   }
 
-  compareLists(before.loads, after.loads, (load) => load.name, `load`, "loads", describeLoad, loadDifferences, changes);
+  compareLists(
+    before.loads,
+    after.loads,
+    (load) => load.name,
+    "load",
+    "loads",
+    describeLoad,
+    loadDifferences,
+    { added: "stricter", removed: "looser" },
+    changes,
+  );
   compareLists(
     before.supports,
     after.supports,
@@ -227,6 +290,7 @@ export function diffRequirements(before: Requirements, after: Requirements): Cha
     "supports",
     describeSupport,
     supportDifferences,
+    { added: "looser", removed: "stricter" },
     changes,
   );
 
@@ -291,6 +355,8 @@ export function diffRequirements(before: Requirements, after: Requirements): Cha
   return changes;
 }
 
+type Difference = { text: string; direction?: Change["direction"] };
+
 function compareLists<T>(
   before: T[],
   after: T[],
@@ -298,7 +364,8 @@ function compareLists<T>(
   noun: string,
   section: Change["section"],
   describe: (item: T) => string,
-  differences: (a: T, b: T) => string[],
+  differences: (a: T, b: T) => Difference[],
+  directions: { added: Change["direction"]; removed: Change["direction"] },
   changes: Change[],
 ) {
   const old = new Map(before.map((item) => [key(item), item]));
@@ -307,17 +374,35 @@ function compareLists<T>(
     const now = current.get(name);
     const label = `${noun} "${name}"`;
     if (!now) {
-      changes.push({ kind: "removed", section, item: label, description: `Removed ${label}: ${describe(item)}` });
+      changes.push({
+        kind: "removed",
+        section,
+        item: label,
+        description: `Removed ${label}: ${describe(item)}`,
+        direction: directions.removed,
+      });
       continue;
     }
-    for (const difference of differences(item, now)) {
-      changes.push({ kind: "changed", section, item: label, description: `${capitalise(label)}: ${difference}` });
+    for (const { text, direction } of differences(item, now)) {
+      changes.push({
+        kind: "changed",
+        section,
+        item: label,
+        description: `${capitalise(label)}: ${text}`,
+        ...(direction ? { direction } : {}),
+      });
     }
   }
   for (const [name, item] of current) {
     if (old.has(name)) continue;
     const label = `${noun} "${name}"`;
-    changes.push({ kind: "added", section, item: label, description: `Added ${label}: ${describe(item)}` });
+    changes.push({
+      kind: "added",
+      section,
+      item: label,
+      description: `Added ${label}: ${describe(item)}`,
+      direction: directions.added,
+    });
   }
 }
 
@@ -327,27 +412,66 @@ function describeLoad(load: Load): string {
     : `pressure ${formatQuantity(load.pressure)} on ${load.region}`;
 }
 
-function loadDifferences(a: Load, b: Load): string[] {
-  const result: string[] = [];
-  if (a.region !== b.region) result.push(`region changed from ${a.region} to ${b.region}`);
-  if (a.kind !== b.kind) result.push(`changed from ${describeLoad(a)} to ${describeLoad(b)}`);
-  else if (a.kind === "force" && b.kind === "force" && !sameQuantity(a.force, b.force)) {
-    result.push(`force changed from ${formatQuantity(a.force)} to ${formatQuantity(b.force)}`);
-  } else if (a.kind === "pressure" && b.kind === "pressure" && !sameQuantity(a.pressure, b.pressure)) {
-    result.push(`pressure changed from ${formatQuantity(a.pressure)} to ${formatQuantity(b.pressure)}`);
+/**
+ * A smaller load in the same direction is looser and a larger one stricter. A load that moves, turns or changes kind
+ * is unclear: it may make the part easier to pass, which is how a design could pass by changing the problem.
+ */
+function loadDifferences(a: Load, b: Load): Difference[] {
+  const result: Difference[] = [];
+  if (a.region !== b.region) {
+    result.push({ text: `region changed from ${a.region} to ${b.region}`, direction: "unclear" });
   }
-  if (a.source !== b.source) result.push(`source changed from ${quoted(a.source)} to ${quoted(b.source)}`);
+  if (a.kind !== b.kind) {
+    result.push({ text: `changed from ${describeLoad(a)} to ${describeLoad(b)}`, direction: "unclear" });
+  } else if (a.kind === "force" && b.kind === "force" && !sameQuantity(a.force, b.force)) {
+    result.push({
+      text: `force changed from ${formatQuantity(a.force)} to ${formatQuantity(b.force)}`,
+      direction: forceDirection(a.force.working, b.force.working),
+    });
+  } else if (a.kind === "pressure" && b.kind === "pressure" && !sameQuantity(a.pressure, b.pressure)) {
+    const [p, q] = [a.pressure.working, b.pressure.working];
+    const direction: Change["direction"] =
+      Math.sign(p) !== Math.sign(q)
+        ? "unclear"
+        : nearlyEqual(p, q)
+          ? undefined
+          : Math.abs(q) < Math.abs(p)
+            ? "looser"
+            : "stricter";
+    result.push({
+      text: `pressure changed from ${formatQuantity(a.pressure)} to ${formatQuantity(b.pressure)}`,
+      ...(direction ? { direction } : {}),
+    });
+  }
+  if (a.source !== b.source) result.push({ text: `source changed from ${quoted(a.source)} to ${quoted(b.source)}` });
   return result;
+}
+
+function forceDirection(a: Vector, b: Vector): Change["direction"] {
+  const length = (v: Vector) => Math.hypot(...v);
+  const [la, lb] = [length(a), length(b)];
+  const cosine = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb);
+  if (cosine < 1 - 1e-9) return "unclear";
+  if (nearlyEqual(la, lb)) return undefined; // The same force in another unit.
+  return lb < la ? "looser" : "stricter";
 }
 
 function describeSupport(support: Support): string {
   return support.fixed.length === 3 ? "fixed in all directions" : `fixed in ${support.fixed.join(", ")}`;
 }
 
-function supportDifferences(a: Support, b: Support): string[] {
-  const result: string[] = [];
-  if (a.fixed.join() !== b.fixed.join()) result.push(`changed from ${describeSupport(a)} to ${describeSupport(b)}`);
-  if (a.source !== b.source) result.push(`source changed from ${quoted(a.source)} to ${quoted(b.source)}`);
+/** Holding a region in more directions makes a part easier to pass, so it is looser. */
+function supportDifferences(a: Support, b: Support): Difference[] {
+  const result: Difference[] = [];
+  if (a.fixed.join() !== b.fixed.join()) {
+    const more = a.fixed.every((axis) => b.fixed.includes(axis));
+    const fewer = b.fixed.every((axis) => a.fixed.includes(axis));
+    result.push({
+      text: `changed from ${describeSupport(a)} to ${describeSupport(b)}`,
+      direction: more ? "looser" : fewer ? "stricter" : "unclear",
+    });
+  }
+  if (a.source !== b.source) result.push({ text: `source changed from ${quoted(a.source)} to ${quoted(b.source)}` });
   return result;
 }
 

@@ -119,6 +119,7 @@ material: alsi10mg-lpbf-as-built
   });
 
   test("changed loads, supports and material", () => {
+    // Directions for these are tested above; this checks the wording.
     const changes = diff(
       approved
         .replace("[0, 0, -500], unit: N", "[0, 0, -0.4], unit: kN")
@@ -132,10 +133,27 @@ material: alsi10mg-lpbf-as-built
     ]);
   });
 
-  test("a load moved to another region", () => {
-    expect(diff(approved.replace("region: load_face", "region: tip"))[0]?.description).toBe(
-      'Load "shelf load": region changed from load_face to tip',
-    );
+  test("a load moved to another region is unclear", () => {
+    expect(diff(approved.replace("region: load_face", "region: tip"))[0]).toMatchObject({
+      description: 'Load "shelf load": region changed from load_face to tip',
+      direction: "unclear",
+    });
+  });
+
+  test("a smaller load is looser, a larger one stricter, and a turned one unclear", () => {
+    expect(diff(approved.replace("[0, 0, -500]", "[0, 0, -250]"))[0]?.direction).toBe("looser");
+    expect(diff(approved.replace("[0, 0, -500]", "[0, 0, -600]"))[0]?.direction).toBe("stricter");
+    expect(diff(approved.replace("[0, 0, -500]", "[0, -500, 0]"))[0]?.direction).toBe("unclear");
+    expect(diff(approved.replace("[0, 0, -500], unit: N", "[0, 0, -0.5], unit: kN"))[0]?.direction).toBeUndefined();
+  });
+
+  test("removing a load is looser; holding a region in fewer directions is stricter", () => {
+    const noLoad = approved
+      .replace("  - { name: shelf load, region: load_face, force: [0, 0, -500], unit: N }\n", "")
+      .replace("  - { check: safety_factor, min: 2, load: shelf load }\n", "");
+    const loadChange = diff(noLoad).find((change) => change.section === "loads");
+    expect(loadChange).toMatchObject({ kind: "removed", direction: "looser" });
+    expect(diff(approved.replace("fixed: all", "fixed: [z]"))[0]?.direction).toBe("stricter");
   });
 
   test("a renamed load is a removal and an addition", () => {
@@ -151,6 +169,7 @@ describe("proposing", () => {
     expect(proposal.reason).toBe("Too heavy");
     expect(proposal.createdAt).toBe("2026-12-27T21:00:00.000Z");
     expect(proposal.baseHash).toBe(hashText(approved));
+    expect(proposal.textHash).toBe(hashText(proposal.text));
     expect(proposal.changes).toHaveLength(1);
     expect(proposal.id).toMatch(/^[0-9a-f-]{36}$/);
   });
@@ -203,6 +222,7 @@ describe("approving", () => {
     const result = approveProposal({
       approvedText: approved,
       proposal,
+      shownTextHash: proposal.textHash,
       approvedBy: "user",
       now: new Date("2026-12-28T09:00:00Z"),
     });
@@ -234,27 +254,59 @@ describe("approving", () => {
   test("refuses when the approved file changed since the proposal", () => {
     const proposal = propose(approved.replace("max: 120", "max: 100"));
     const edited = approved.replace("min: 1.5", "min: 2");
-    const result = approveProposal({ approvedText: edited, proposal, approvedBy: "user" });
+    const result = approveProposal({
+      approvedText: edited,
+      proposal,
+      shownTextHash: proposal.textHash,
+      approvedBy: "user",
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.problem).toContain("changed after this proposal");
   });
 
-  test("records the real changes, not the ones stored with the proposal", () => {
+  test("refuses a proposal edited after it was shown", () => {
     const proposal = propose(approved.replace("max: 120", "max: 100"));
-    // Someone edits the proposal after it was made, to hide a loosened limit.
+    // Someone edits the proposal after the user saw it, to slip in a loosened limit.
     const tampered: Proposal = { ...proposal, text: approved.replace("max: 120", "max: 900") };
-    const result = approveProposal({ approvedText: approved, proposal: tampered, approvedBy: "user" });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.record.changes[0]?.description).toBe("mass: maximum changed from 120 g to 900 g");
-      expect(result.record.changes[0]?.direction).toBe("looser");
-    }
+    const result = approveProposal({
+      approvedText: approved,
+      proposal: tampered,
+      shownTextHash: proposal.textHash,
+      approvedBy: "user",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem).toContain("changed since it was shown");
+    // Updating the stored hash too doesn't help, because the user was shown the old one.
+    const rehashed: Proposal = { ...tampered, textHash: hashText(tampered.text) };
+    expect(
+      approveProposal({
+        approvedText: approved,
+        proposal: rehashed,
+        shownTextHash: proposal.textHash,
+        approvedBy: "user",
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("refuses a proposal whose listed changes don't match its text", () => {
+    const proposal = propose(approved.replace("max: 120", "max: 100"));
+    const hidden: Proposal = { ...proposal, changes: [] };
+    const result = approveProposal({
+      approvedText: approved,
+      proposal: hidden,
+      shownTextHash: proposal.textHash,
+      approvedBy: "user",
+    });
+    expect(result.ok).toBe(false);
   });
 
   test("refuses a proposal whose text no longer validates", () => {
     const proposal = propose(approved.replace("max: 120", "max: 100"));
-    const broken: Proposal = { ...proposal, text: "requirements: []" };
-    expect(approveProposal({ approvedText: approved, proposal: broken, approvedBy: "user" }).ok).toBe(false);
+    const broken: Proposal = { ...proposal, text: "requirements: []", textHash: hashText("requirements: []") };
+    expect(
+      approveProposal({ approvedText: approved, proposal: broken, shownTextHash: broken.textHash, approvedBy: "user" })
+        .ok,
+    ).toBe(false);
   });
 
   test("a rejection leaves the file as it was", () => {
@@ -262,5 +314,12 @@ describe("approving", () => {
     const record = rejectProposal({ approvedText: approved, proposal, rejectedBy: "user", now });
     expect(record.decision).toBe("rejected");
     expect(record.beforeHash).toBe(record.afterHash);
+    // The record works out the changes from the text, not from what was stored.
+    const edited = rejectProposal({
+      approvedText: approved,
+      proposal: { ...proposal, changes: [] },
+      rejectedBy: "user",
+    });
+    expect(edited.changes).toEqual(proposal.changes);
   });
 });

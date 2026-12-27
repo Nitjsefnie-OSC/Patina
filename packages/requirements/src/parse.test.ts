@@ -395,3 +395,29 @@ describe("the material list", () => {
     expect(error.fix).toBe('Did you mean "alsi10mg-lpbf-as-built" or "alsi10mg-lpbf-stress-relieved"?');
   });
 });
+
+describe("review follow-ups", () => {
+  test("a quoted plain number gets the plain fix, not a made-up unit", () => {
+    expect(only('requirements:\n  - { check: mass, max: "120", unit: g }\n').fix).toBe("Write a number, such as 1.5.");
+    expect(only('requirements:\n  - { check: mass, max: "2kg" }\n').fix).toBe(
+      'Write the number and the unit separately, as in "max: 2, unit: kg".',
+    );
+  });
+
+  test("a negative pressure is accepted as suction", () => {
+    const value = parsed(
+      withLoad("{ check: mass, max: 1, unit: kg }").replace(
+        "force: [0, 0, -500], unit: N",
+        "pressure: -0.05, unit: MPa",
+      ),
+    );
+    const load = value.loads[0];
+    expect(load?.kind === "pressure" && load.pressure.working).toBe(-0.05);
+  });
+
+  test("micrometres with the Greek letter mu", () => {
+    expect(
+      parsed("requirements:\n  - { check: min_wall, min: 800, unit: μm }\n").requirements[0]?.min?.working,
+    ).toBeCloseTo(0.8, 12);
+  });
+});

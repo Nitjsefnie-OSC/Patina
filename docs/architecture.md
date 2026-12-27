@@ -117,8 +117,8 @@ A project is an ordinary folder that works with Git and can be opened without Pa
 
 ```text
 bracket/
-  patina.yaml            name, material, process, voxel sizes
-  requirements.yaml      limits and load cases, approved by the user
+  patina.yaml            name, process, voxel sizes
+  requirements.yaml      material, limits and load cases, approved by the user
   requirements-history.jsonl  every approved or rejected change
   model/Bracket.cs       the current model
   versions/
