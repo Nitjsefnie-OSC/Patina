@@ -21,7 +21,7 @@
 </p>
 
 > [!NOTE]
-> **Status: design stage.** There is nothing to install yet. The documents here describe what we are building, and the images are mock-ups.
+> **Status: early development.** There is nothing to install yet. Most of this page describes what we are building, and the images are mock-ups. See [what works today](#what-works-today).
 
 ![Mock-up of the Patina desktop app: chat on the left, a lattice bracket in the centre, a requirements table on the right](docs/assets/mockup-gui.png)
 
@@ -40,10 +40,21 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 
 **The model never marks its own work.** It can propose checks. It cannot decide that one passed.
 
+## What works today
+
+| | Status |
+| --- | --- |
+| Project structure, automated checks and release workflow | **Built** |
+| Running PicoGK without a window, on macOS and Linux | **Built**, as a test only |
+| Requirements, design loop, checks and AI connections | Planned, [M1](docs/roadmap.md#m1-design-loop) |
+| FEA, and refining designs from its results | Proposed, [M2](docs/roadmap.md#m2-simulation) |
+| Desktop app | Planned, [M3](docs/roadmap.md#m3-desktop-app) |
+
 ## What it will do
 
 - **Use the AI subscription you already pay for.** Work through your own Claude Code or ChatGPT plan. API keys for Anthropic, OpenAI, Amazon Bedrock, OpenRouter and Vercel AI Gateway also work, with local models as a backup.
 - **Check designs at three levels.** Geometry and printability, engineering formulas, then stress and heat simulation run directly on the voxels.
+- **Improve designs from simulation results.** The agent sees what failed, where and by how much, then refines the part and tries again.
 - **Keep every version.** Code, parameters, requirements and results are saved together, so any part can be rebuilt.
 - **Give you sliders.** Parameters in the model become controls, with no AI call needed to change one.
 - **Run as a desktop app or in the terminal,** using the same projects and the same engine.
@@ -66,6 +77,7 @@ macOS on Apple Silicon, Windows x64 and Linux x64. These are the platforms PicoG
 | [Architecture](docs/architecture.md) | Processes, languages, sandboxing, file formats |
 | [Agent](docs/agent.md) | The design loop, tools, and model providers |
 | [Verification](docs/verification.md) | Every check, its formula, and its limits |
+| [Simulation](docs/simulation.md) | Proposed FEA loop: solvers, materials, loads and results |
 | [Design](docs/design.md) | Logo, colours, screens and terminal layout |
 | [Roadmap](docs/roadmap.md) | Milestones and what finishes each one |
 | [Landscape](docs/landscape.md) | Similar projects and what we learned from them |

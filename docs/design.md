@@ -1,5 +1,7 @@
 # Design
 
+> **Status:** the logo and colours are final. The screens are mock-ups and are not built yet. See [what works today](../README.md#what-works-today).
+
 Patina is the film that forms on metal as it ages: copper turning green, iron turning to rust. The interface is dark and warm, and uses colour sparingly so that a failed check stands out.
 
 ## Logo

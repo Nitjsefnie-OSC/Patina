@@ -1,5 +1,7 @@
 # Architecture
 
+> **Status:** mostly planned. The repository structure exists. The parts below are skeletons or not started, unless a section says otherwise. See [what works today](../README.md#what-works-today).
+
 ## Overview
 
 Patina is three programs that talk to each other. Splitting them this way means a crash in generated code cannot take down the app.
@@ -42,7 +44,7 @@ A small trial on an Apple Silicon Mac with PicoGK 2.4.1 and .NET 9. The sphere t
 | Are compile errors useful to an agent? | Yes. An invented method returned its position, error code and a clear message |
 | How long does a lattice bracket take? | The example below built in 0.24 s at 0.5 mm voxels and 1.0 s at 0.25 mm |
 
-These are single runs on one machine. Windows and Linux are untested.
+These are single runs on one machine. The sphere test also passes on Linux x64 in our automated checks. Windows is untested.
 
 ## A Patina model
 
@@ -107,6 +109,26 @@ requirements:
 ```
 
 Each result records the PicoGK version, voxel size, solver version and a hash of the inputs. Two results are comparable only when those match.
+
+## Simulation (proposed)
+
+FEA runs in the geometry worker, next to the voxels it needs. Generated code never runs in the same process as the solver.
+
+```mermaid
+flowchart LR
+  RUN["Sandboxed run<br/>builds the voxels"] -- "part and regions, as VDB" --> SOLVE["Solver<br/>behind one interface"]
+  REQ["Requirements and materials"] --> SOLVE
+  SOLVE -- "fields, as VDB" --> STORE["Version folder"]
+  SOLVE -- "values" --> CHECK["Checks<br/>pass, fail or inconclusive"]
+  CHECK -- "short summary" --> CORE["Core and agent"]
+  STORE --> VIEW["Viewer overlays"]
+```
+
+- **The solver can be replaced.** The first is our own voxel solver. The interface allows others.
+- **Long runs behave.** They report progress, can be cancelled and estimate memory before starting.
+- **Large data stays on disk.** The agent only receives a summary.
+
+Solver options, materials, loads, result formats and PicoGK integration are in [simulation](simulation.md).
 
 ## Running generated code safely
 
