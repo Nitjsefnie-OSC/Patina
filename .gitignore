@@ -11,3 +11,5 @@ obj/
 .env.*
 !.env.example
 .tools/
+CLAUDE.local.md
+.claude/settings.local.json

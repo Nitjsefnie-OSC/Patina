@@ -1,0 +1,134 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 or v0.1.0-beta.1 publishes a release.
+# Running it by hand is a rehearsal: it builds everything and publishes nothing.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Changelog section to rehearse, for example 0.1.0
+        default: Unreleased
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tags must point to a commit on main."; exit 1; }
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT"
+          fi
+          [[ "$version" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::Invalid version."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: node --test scripts/*.test.mjs
+      - run: node scripts/changelog.mjs check
+      - name: Get release notes from the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/changelog.mjs notes "$VERSION" > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: macos-arm64 }
+          - { os: windows-latest, target: windows-x64 }
+          - { os: ubuntu-latest, target: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Starts working once scripts/release/build.sh exists. It must write files to dist/release,
+      # with names such as patina-0.1.0-macos-arm64.dmg.
+      - name: Build assets
+        if: hashFiles('scripts/release/build.sh') != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist/release
+          bash scripts/release/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: hashFiles('scripts/release/build.sh') != ''
+        with:
+          name: assets-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [prepare, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: assets-*
+          path: assets
+          merge-multiple: true
+      - name: Add checksums
+        id: assets
+        run: |
+          mkdir -p assets && cd assets
+          if [ -n "$(ls -A)" ]; then
+            sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.assets.outputs.found == 'true'
+        with:
+          subject-path: assets/*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          shopt -s nullglob
+          flags=()
+          [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
+          gh release create "v$VERSION" assets/* --verify-tag --title "Patina $VERSION" --notes-file notes.md "${flags[@]}"

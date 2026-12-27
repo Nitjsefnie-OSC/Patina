@@ -23,6 +23,35 @@ Patina is at the design stage, so the most useful contributions right now are id
 
 Pick a task whose blockers are closed, and comment on it before you start.
 
+## Making a change
+
+1. Create a branch from `main`. Direct pushes to `main` are blocked.
+2. Make the change and add a line under **Unreleased** in the [changelog](CHANGELOG.md). If users won't notice the change, use the `no changelog` label instead.
+3. Run `node --test scripts/*.test.mjs`, `node scripts/changelog.mjs check` and `node scripts/check-links.mjs`.
+4. Open a pull request. The **Checks** and **Changelog** jobs must pass before it can be squash-merged.
+
+If you work with a coding agent, it should read [AGENTS.md](AGENTS.md) first.
+
+## Releases
+
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may contain breaking changes. A change that alters check results is never a patch release.
+
+1. On a branch, run `node scripts/changelog.mjs release 0.1.0`. This moves **Unreleased** into a dated version.
+2. Open a pull request and merge it.
+3. Tag the merged commit and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v0.1.0 -m "Patina 0.1.0"
+   git push origin v0.1.0
+   ```
+
+The [release workflow](.github/workflows/release.yml) then builds each platform, adds checksums and build provenance, and publishes a GitHub release using the changelog as its notes. Versions such as `0.1.0-beta.1` are marked as pre-releases.
+
+To rehearse without publishing, run the workflow by hand from the Actions tab.
+
+**Not there yet:** no app exists to build, so releases currently contain only source code. Adding `scripts/release/build.sh` turns on asset builds.
+
 ## Ground rules
 
 1. A check may never report a pass it cannot support. If the result is uncertain, it reports **inconclusive**.

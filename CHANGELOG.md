@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to Patina. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
+
+<!--
+Add changes under Unreleased, in the pull request that makes them.
+Write for users: say what they can now do, or what stopped going wrong.
+End each line with the issue or pull request, for example (#12).
+
+Use only the headings you need, in this order:
+
+### Check results   A check, formula or solver now gives different answers. Say which, why and by how much.
+### Added           New features
+### Changed         Changes to existing features
+### Deprecated      Features that will be removed
+### Removed         Features that are gone
+### Fixed           Bug fixes
+### Security        Fixed vulnerabilities
+-->
+
+## [Unreleased]
+
+### Added
+
+- Product, architecture, agent, verification and design documents, with a roadmap from M0 to M5.
+- Logo, colour palette, and mock-ups for the desktop and terminal apps.
+- Contribution guide, issue forms, and guides for coding agents.
+- Release workflow that builds, checksums and publishes assets when a version is tagged.

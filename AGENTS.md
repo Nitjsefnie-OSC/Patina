@@ -1,0 +1,102 @@
+# Guide for coding agents
+
+Patina is an open-source AI workbench for computational engineering, built on PicoGK. A user describes a part, an agent writes a PicoGK model in C#, and ordinary code checks the result against the user's requirements.
+
+This file is for agents working **on** Patina. For the design agent **inside** Patina, see [docs/agent.md](docs/agent.md).
+
+## Current state
+
+**Design stage.** The repository holds documents, a changelog tool and workflows. `apps/`, `packages/`, `worker/`, `sandbox/` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it.
+
+## Read before you start
+
+| Working on | Read |
+| --- | --- |
+| Anything | The issue, its parent epic, and [docs/decisions.md](docs/decisions.md) |
+| Checks, formulas or simulation | [docs/verification.md](docs/verification.md) |
+| Worker, core, sandbox or file formats | [docs/architecture.md](docs/architecture.md) |
+| Agent tools, MCP or model providers | [docs/agent.md](docs/agent.md) |
+| Any interface | [docs/design.md](docs/design.md) |
+
+If your work contradicts a document, stop and raise it. Don't quietly build something different.
+
+## Rules that must not be broken
+
+1. **Code decides pass or fail, never an AI model.** Don't add a path that lets a model set, edit or override a result.
+2. **When unsure, report inconclusive.** Never turn a doubtful result into a pass.
+3. **Every check ships with a test against a known answer,** and cites its source. Never loosen a tolerance just to make a test pass.
+4. **Only the user can change a requirement.** Tools enforce this. Prompts are not enough.
+5. **Treat generated models as hostile code.** They run in a separate, sandboxed process with no network. API screening is not a security boundary.
+6. **Never read, store or log a Claude login.** Claude subscriptions work through the user's own, unmodified Claude Code.
+7. **Never commit secrets,** and never pass keys or tokens to the geometry worker.
+8. **Don't copy code from GPL projects** such as SOMA or CADAM. Patina is Apache-2.0.
+
+## Languages
+
+| Part | Language |
+| --- | --- |
+| Core, terminal app | TypeScript on Bun |
+| Desktop app | Tauri 2, Next.js as a static export, shadcn, Tailwind |
+| Geometry worker, checks, solver | C# on .NET 9 |
+| Sandbox launcher | Rust |
+
+The desktop interface has no API routes or server actions, because Tauri can't run them. That logic belongs in the core.
+
+## Commands
+
+```sh
+node scripts/changelog.mjs check          # validate CHANGELOG.md
+node scripts/changelog.mjs notes 0.1.0    # print one version's notes
+node scripts/changelog.mjs release 0.1.0  # move Unreleased into a version
+node scripts/check-links.mjs              # find broken links between files
+node --test scripts/*.test.mjs             # test the scripts
+```
+
+These need Node 22 or later and no packages.
+
+## PicoGK notes
+
+Confirmed by running PicoGK 2.4.1 on Apple Silicon:
+
+- `using var lib = new Library(0.5f);` runs without a window. `Library.Go` opens the viewer, so don't use it here.
+- The number passed to `Library` is the voxel size in millimetres. Halving it means up to 8 times the voxels.
+- Pass `lib` to constructors, for example `new Voxels(lib, implicit, bounds)`.
+- `voxels.CalculateProperties(out float volume, out BBox3 bounds)` gives volume in mm³.
+- `BoolAdd`, `BoolSubtract`, `IntersectImplicit` and `Offset` change the object. Versions starting with `vox`, such as `voxOffset`, return a new one.
+- Implicit shapes implement `IImplicit.fSignedDistance(in Vector3 p)`. Negative is inside.
+- Shrinking and regrowing a part also rounds its corners, so lost volume alone doesn't mean a wall is too thin.
+
+Don't guess at PicoGK methods. Look them up in the `PicoGK.xml` file inside the NuGet package.
+
+PicoGK prefixes names by type, as in `fVolume` and `voxResult`. Use normal C# naming in our own code.
+
+## Conventions
+
+- Units are mm, N, MPa, kg, K, W and s. Put the unit in the name or type when it isn't obvious.
+- Never show a result by colour alone. Use the icon and word as well.
+- Error messages say what happened and what to do next.
+- Write documents in plain English with British spelling. Say what has been tested and what hasn't.
+- Add a dependency only when it clearly earns its place, and check that its licence is compatible.
+
+## Local tools
+
+Install tools into `.tools/` inside this repository, which Git ignores. Don't write outside the repository. For a local .NET SDK, set these first, because its first run otherwise adds a certificate to the user's keychain:
+
+```sh
+export DOTNET_ROOT="$PWD/.tools/dotnet" DOTNET_CLI_HOME="$PWD/.tools/home"
+export NUGET_PACKAGES="$PWD/.tools/nuget"
+export DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
+```
+
+## Making a change
+
+1. Pick an issue whose blockers are closed.
+2. Branch from `main`, for example `12-min-wall-check`. Nobody pushes to `main` directly.
+3. Keep the change to that issue. Open a new issue for anything else you find.
+4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) if users would notice the change.
+5. Run the commands above, then open a pull request using the template and include `Closes #12`.
+6. Report honestly what you ran and what you didn't.
+
+Commit messages start with a verb: "Add minimum wall check". Pull requests are squash-merged, so the title becomes the commit message.
+
+Releases are described in [CONTRIBUTING.md](CONTRIBUTING.md#releases). Don't create version tags unless a maintainer asks.
