@@ -151,6 +151,188 @@ public sealed class GeometryTests : IDisposable
         Assert.Contains("inside out", Assert.Throws<PartException>(() => part.FindPieces()).Message);
     }
 
+    // Turned and moved, so that nothing lines up with the voxels.
+    private static readonly Quaternion Turn = Quaternion.CreateFromAxisAngle(Vector3.Normalize(new(1, 2, 3)), 0.44f);
+
+    private static float InBox(Vector3 p, float x, float y, float z)
+    {
+        var outside = Vector3.Abs(p) - new Vector3(x, y, z) / 2;
+        return Vector3.Max(outside, Vector3.Zero).Length() + Math.Min(Math.Max(outside.X, Math.Max(outside.Y, outside.Z)), 0);
+    }
+
+    private static float Around(Vector3 p) => new Vector2(p.X, p.Y).Length();
+
+    // The last value is the exact width, or 0 when nothing is narrower than the 1.5 mm limit.
+    [Theory]
+    [InlineData("plate", 1.0)]
+    [InlineData("plate with steep distances", 1.0)]
+    [InlineData("plate with shallow distances", 1.0)]
+    [InlineData("rod", 1.2)]
+    [InlineData("short web between blocks", 0.9)]
+    [InlineData("thick plate", 0)]
+    [InlineData("box", 0)]
+    [InlineData("wedge", 0)]
+    [InlineData("ball", 0)]
+    public void Finds_thin_walls_but_not_corners(string shape, double exactMm)
+    {
+        using var part = Reopen(0.25f, library => Shape(library, 17, p =>
+        {
+            p = Vector3.Transform(p - new Vector3(0.13f, 0.21f, 0.07f), Turn);
+            return shape switch
+            {
+                "plate" => InBox(p, 20, 20, 1),
+                "plate with steep distances" => InBox(p, 20, 20, 1) * 3,
+                "plate with shallow distances" => InBox(p, 20, 20, 1) * 0.2f,
+                "rod" => Math.Max(Around(p) - 0.6f, Math.Abs(p.Z) - 10),
+                "short web between blocks" => Math.Min(InBox(p, 3, 0.9f, 4), InBox(p with { Z = Math.Abs(p.Z) - 5 }, 6, 6, 6)),
+                "thick plate" => InBox(p, 20, 20, 1.7f),
+                "box" => InBox(p, 5, 8, 12),
+                // Two faces that meet at 60°.
+                "wedge" => Math.Max(Math.Abs(p.Y) * 0.866f + p.X * 0.5f - 4, Math.Max(-p.X - 6, Math.Abs(p.Z) - 6)),
+                _ => p.Length() - 8,
+            };
+        }));
+
+        var walls = part.FindThinWalls(1.5);
+
+        if (exactMm == 0)
+        {
+            Assert.Empty(walls);
+            return;
+        }
+        var wall = Assert.Single(walls);
+        Assert.InRange(wall.TypicalMm, exactMm - 0.2, exactMm + 0.02); // Thin rods are read up to 0.65 voxels too small.
+        Assert.InRange(wall.NarrowMm / wall.WideMm, 0.7, 1);
+        var middle = Vector3.Transform(wall.PositionMm - new Vector3(0.13f, 0.21f, 0.07f), Turn);
+        Assert.InRange(shape is "rod" ? Around(middle) : Math.Abs(shape.Contains("plate") ? middle.Z : middle.Y), 0, 0.15);
+    }
+
+    [Theory]
+    [InlineData("slot", 0.8)]
+    [InlineData("hole", 0.9)]
+    [InlineData("wide slot", 0)]
+    [InlineData("inside corner", 0)]
+    public void Finds_narrow_gaps(string shape, double exactMm)
+    {
+        using var part = Reopen(0.25f, library => Shape(library, 15, p =>
+        {
+            p = Vector3.Transform(p, Turn);
+            return Math.Max(InBox(p, 16, 12, 12), shape switch
+            {
+                "slot" => -InBox(p - new Vector3(0, 0, 6), 0.8f, 30, 12),
+                "hole" => 0.45f - Around(p),
+                "wide slot" => -InBox(p - new Vector3(0, 0, 6), 1.7f, 30, 12),
+                _ => -InBox(p - new Vector3(8, 0, 6), 16, 30, 12),
+            });
+        }));
+
+        var gaps = part.FindNarrowGaps(1.5);
+
+        Assert.Empty(part.FindThinWalls(1.5));
+        if (exactMm == 0)
+            Assert.Empty(gaps);
+        else
+            Assert.InRange(Assert.Single(gaps).TypicalMm, exactMm - 0.2, exactMm + 0.02);
+    }
+
+    // The walls are at least 1.6 mm thick everywhere, but the cut leaves edges that run down to nothing. A rim covers them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_cut_lattice_has_sharp_edges_but_no_thin_walls(bool rim)
+    {
+        using var part = Reopen(0.25f, library => Shape(library, 11, p =>
+        {
+            var s = Vector3.Transform(p, Turn) * (2 * MathF.PI / 12);
+            var gyroid = MathF.Sin(s.X) * MathF.Cos(s.Y) + MathF.Sin(s.Y) * MathF.Cos(s.Z) + MathF.Sin(s.Z) * MathF.Cos(s.X);
+            var lattice = Math.Abs(gyroid) - 0.8f * MathF.Sqrt(3) * 2 * MathF.PI / 12;
+            return Math.Max(rim ? Math.Min(lattice, -InBox(p, 14, 14, 14)) : lattice, InBox(p, 18, 18, 18));
+        }));
+
+        var walls = part.FindThinWalls(1.2);
+
+        Assert.Equal(rim, walls.Count == 0);
+        Assert.All(walls, wall => Assert.InRange(wall.NarrowMm / wall.WideMm, 0, 0.7));
+    }
+
+    [Fact]
+    public void Finds_a_thin_patch_inside_a_wall_that_is_almost_thick_enough()
+    {
+        using var part = Reopen(0.25f, library => Shape(library, 17, p =>
+        {
+            p = Vector3.Transform(p, Turn);
+            return Math.Max(InBox(p, 20, 20, 1.4f), -InBox(p - new Vector3(3, 3, 1.2f), 6, 6, 2.8f));
+        }));
+
+        Assert.InRange(Assert.Single(part.FindThinWalls(1.5)).TypicalMm, 1.35, 1.42);
+        Assert.InRange(Assert.Single(part.FindThinWalls(1.3)).TypicalMm, 0.45, 0.52);
+        Assert.InRange(Assert.Single(part.FindThinWalls(1.5)).TypicalMm, 1.35, 1.42);
+    }
+
+    [Theory]
+    [InlineData(12, true, true)]
+    [InlineData(20, true, false)]
+    [InlineData(40, false, false)]
+    public void Finds_blades_but_not_ordinary_corners(float degrees, bool isFound, bool isParallel)
+    {
+        var (sin, cos) = MathF.SinCos(degrees * MathF.PI / 360);
+        using var part = Reopen(0.25f, library => Shape(library, 14, p =>
+        {
+            p = Vector3.Transform(p, Turn);
+            return Math.Max(Math.Abs(p.Y) * cos + (p.X - 6) * sin, Math.Max(-p.X - 6, Math.Abs(p.Z) - 6));
+        }));
+
+        var walls = part.FindThinWalls(1.5);
+
+        Assert.Equal(isFound, walls.Count > 0);
+        Assert.All(walls, wall => Assert.Equal(isParallel, wall.IsParallel));
+    }
+
+    [Fact]
+    public void Tells_two_thin_fins_apart()
+    {
+        using var part = Reopen(0.25f, library => Shape(library, 12, p =>
+        {
+            p = Vector3.Transform(p, Turn);
+            return InBox(p with { Z = Math.Abs(p.Z) - 1 }, 14, 14, 0.8f);
+        }));
+
+        var walls = part.FindThinWalls(1.5);
+
+        Assert.Equal(2, walls.Count);
+        Assert.All(walls, wall => Assert.InRange(wall.TypicalMm, 0.75, 0.82));
+        Assert.InRange(Assert.Single(part.FindNarrowGaps(1.5)).TypicalMm, 1.15, 1.22);
+    }
+
+    [Fact]
+    public void A_huge_limit_finds_the_whole_part_and_ends()
+    {
+        using var part = Reopen(0.5f, library => Box(library, new Vector3(6)));
+
+        Assert.InRange(Assert.Single(part.FindThinWalls(1e30)).TypicalMm, 5.9, 6.1);
+        Assert.Empty(part.FindNarrowGaps(1e30));
+    }
+
+    [Fact]
+    public void Refuses_to_look_for_thin_places_in_an_inside_out_plate()
+    {
+        using var part = Reopen(0.25f, library => new Voxels(
+            library,
+            new Implicit(p => p.X < 8 ? InBox(p, 8, 8, 8) : -InBox(p - new Vector3(14, 0, 0), 6, 6, 0.8f)),
+            new BBox3(new Vector3(-6), new Vector3(20, 6, 6))));
+
+        Assert.Contains("inside out", Assert.Throws<PartException>(() => part.FindThinWalls(1.5)).Message);
+    }
+
+    [Fact]
+    public void Refuses_to_look_for_thin_places_in_a_broken_surface()
+    {
+        using var part = Reopen(0.5f, library => Shape(library, 8, p => p.Z));
+
+        Assert.Contains("has holes", Assert.Throws<PartException>(() => part.FindThinWalls(1)).Message);
+        Assert.Throws<ArgumentOutOfRangeException>(() => part.FindNarrowGaps(double.NaN));
+    }
+
     [Fact]
     public void Finds_where_a_tiny_fragment_is()
     {

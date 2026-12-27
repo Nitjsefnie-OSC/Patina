@@ -160,6 +160,111 @@ public class PartChecksTests
         Assert.EndsWith("4 mm³ centred on (40, 0, 0) mm; and 3 more.", result.Explanation);
     }
 
+    private static ThinPlace Even(double mm) => new(mm, mm * 0.9, mm * 1.05, new(1, 2, 3), new(0, 0, 3), new(9, 9, 3), 50, true);
+
+    private static ThinPlace SharpEdge(double mm) => new(mm, mm * 0.3, mm * 1.9, new(4, 5, 6), new(4, 0, 6), new(4, 9, 6), 50, true);
+
+    // As the search does, it finds only what is narrower than the limit it is given.
+    private static Func<double, IReadOnlyList<ThinPlace>> Find(params ThinPlace[] places) =>
+        limit => [.. places.Where(place => place.TypicalMm < limit)];
+
+    [Fact]
+    public void No_thin_wall_passes_only_with_enough_voxels_across_the_limit()
+    {
+        Assert.Equal(Outcome.Pass, PartChecks.MinWall(Find(), 0.5, 1.5).Outcome); // Exactly three.
+        var coarse = PartChecks.MinWall(Find(), 0.5, 1.4);
+        Assert.Equal(Outcome.Inconclusive, coarse.Outcome);
+        Assert.Contains("Use 0.466 mm voxels or smaller", coarse.Explanation);
+        Assert.Equal(Outcome.Pass, PartChecks.MinWall(Find(), 0.466, 1.4).Outcome);
+    }
+
+    [Theory]
+    [InlineData(1.0, Outcome.Fail)]
+    [InlineData(1.11, Outcome.Fail)]
+    [InlineData(1.13, Outcome.Inconclusive)] // Within 0.75 voxels of the limit.
+    [InlineData(1.49, Outcome.Inconclusive)]
+    public void A_thin_wall_fails_unless_it_is_too_close_to_the_limit(double mm, Outcome expected)
+    {
+        Assert.Equal(expected, PartChecks.MinWall(Find(Even(mm)), 0.5, 1.5).Outcome);
+        Assert.Equal(expected, PartChecks.MinGap(Find(Even(mm)), 0.5, 1.5).Outcome);
+    }
+
+    [Fact]
+    public void A_sharp_edge_is_inconclusive_but_never_hides_a_thin_wall()
+    {
+        var edge = PartChecks.MinWall(Find(SharpEdge(0.6)), 0.25, 1.5);
+        Assert.Equal(Outcome.Inconclusive, edge.Outcome);
+        Assert.Contains("1 sharp edge is narrower", edge.Explanation);
+
+        var both = PartChecks.MinWall(Find(SharpEdge(0.6), Even(1)), 0.25, 1.5);
+        Assert.Equal(Outcome.Fail, both.Outcome);
+        Assert.Equal("1 wall is narrower than the limit of 1.5 mm: about 1 mm at (1, 2, 3) mm. Make it wider.", both.Explanation);
+        Assert.Equal([1], both.Values);
+    }
+
+    [Fact]
+    public void A_very_thin_patch_is_not_averaged_away_by_the_wall_around_it()
+    {
+        // One place with the higher limit, which is nearly wide enough, but the patch alone with the lower one.
+        var result = PartChecks.MinWall(limit => [Even(limit > 1.4 ? 1.4 : 0.5)], 0.25, 1.5);
+
+        Assert.Equal(Outcome.Fail, result.Outcome);
+        Assert.Contains("about 0.5 mm", result.Explanation);
+    }
+
+    [Fact]
+    public void A_wall_with_a_step_in_it_is_not_taken_for_an_edge()
+    {
+        // Half 0.5 mm and half 1 mm. Only a lower limit shows the thin half on its own.
+        var result = PartChecks.MinWall(
+            limit => [limit > 1 ? Even(0.75) with { NarrowMm = 0.5, WideMm = 1 } : Even(0.5)], 0.25, 1.5);
+
+        Assert.Equal(Outcome.Fail, result.Outcome);
+        Assert.Equal([0.5], result.Values);
+    }
+
+    [Fact]
+    public void Lists_a_thin_patch_and_the_thin_wall_around_it_but_each_only_once()
+    {
+        var result = PartChecks.MinWall(limit => limit > 1.2 ? [Even(1.2)] : [Even(0.5)], 0.25, 1.5);
+
+        Assert.StartsWith("2 walls are narrower than the limit of 1.5 mm: about 0.5 mm at", result.Explanation);
+        Assert.Equal([0.5], result.Values);
+        Assert.StartsWith("1 wall is", PartChecks.MinWall(Find(Even(0.5)), 0.25, 1.5).Explanation);
+        // A slightly thinner patch in the same wall isn't another wall.
+        Assert.StartsWith("1 wall is", PartChecks.MinWall(limit => [Even(limit > 1.2 ? 1 : 0.8)], 0.25, 1.5).Explanation);
+    }
+
+    // PicoGK's voxel size is in single precision, which is a little over 0.2 or 0.1 as a double.
+    [Theory]
+    [InlineData(0.1f, 0.3)]
+    [InlineData(0.2f, 0.6)]
+    [InlineData(0.4f, 1.2)]
+    public void Three_voxels_are_enough_in_single_precision_too(float voxelSizeMm, double limitMm) =>
+        Assert.Equal(Outcome.Pass, PartChecks.MinWall(Find(), voxelSizeMm, limitMm).Outcome);
+
+    [Fact]
+    public void A_tapered_wall_that_is_thin_all_over_fails() =>
+        Assert.Equal(Outcome.Fail, PartChecks.MinWall(Find(new ThinPlace(0.6, 0.44, 0.76, default, default, default, 50, true)), 0.25, 1.5).Outcome);
+
+    [Theory]
+    [InlineData(50, false)] // A blade.
+    [InlineData(0.3, true)] // A sliver, smaller across than it is thick.
+    public void A_blade_or_a_sliver_is_inconclusive(double areaMm2, bool isParallel) =>
+        Assert.Equal(Outcome.Inconclusive, PartChecks.MinWall(Find(Even(0.6) with { AreaMm2 = areaMm2, IsParallel = isParallel }), 0.25, 1.5).Outcome);
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public void A_wall_that_makes_no_sense_is_inconclusive_and_such_a_limit_is_refused(double mm)
+    {
+        Assert.Equal(Outcome.Inconclusive, PartChecks.MinWall(_ => [new(mm, mm, mm, default, default, default, 50, true)], 0.5, 1.5).Outcome);
+        Assert.Throws<ArgumentOutOfRangeException>(() => PartChecks.MinWall(Find(), 0.5, mm));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PartChecks.MinGap(Find(), mm, 1.5));
+    }
+
     private static Piece Cube(double volumeMm3, float x)
     {
         var half = new Vector3((float)Math.Cbrt(volumeMm3) / 2);
