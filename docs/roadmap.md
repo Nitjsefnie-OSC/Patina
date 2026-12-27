@@ -6,6 +6,8 @@ Each milestone ends with something that works and a test that proves it. We don'
 
 ## M0. Foundations
 
+Epic: [#1](https://github.com/nabeel-w/Patina/issues/1)
+
 Prove the risky parts before building interfaces: a sandboxed geometry worker, bundled .NET, builds on three platforms, and answers on subscription terms.
 
 **Done when** the example bracket builds from one command on all three platforms, and a model that loops forever or tries to open a file is stopped cleanly.
@@ -14,13 +16,15 @@ Prove the risky parts before building interfaces: a sandboxed geometry worker, b
 
 Three epics:
 
-- **Design tools and checks.** Requirements, level 1 checks, formulas, versions, previews and building blocks.
-- **Bring your own subscription.** MCP server, Claude Code, ChatGPT plan, other agents and API keys.
-- **Terminal app and benchmark.** The first interface, and ten bracket problems to measure against.
+- **Design tools and checks.** [#2](https://github.com/nabeel-w/Patina/issues/2) Requirements, level 1 checks, formulas, versions, previews and building blocks.
+- **Bring your own subscription.** [#3](https://github.com/nabeel-w/Patina/issues/3) MCP server, Claude Code, ChatGPT plan, other agents and API keys.
+- **Terminal app and benchmark.** [#4](https://github.com/nabeel-w/Patina/issues/4) The first interface, and ten bracket problems to measure against.
 
 **Done when** a user can go from a plain-language request to a checked bracket using only their own Claude or ChatGPT subscription, and the benchmark reports a solve rate for each.
 
 ## M2. Simulation
+
+Epic: [#5](https://github.com/nabeel-w/Patina/issues/5)
 
 **Proposed.** Patina runs FEA on each design and uses the results to improve it. The full plan is in [simulation](simulation.md).
 
@@ -33,11 +37,15 @@ Three epics:
 
 ## M3. Desktop app
 
+Epic: [#6](https://github.com/nabeel-w/Patina/issues/6)
+
 Agent panel, 3D viewer, requirements, sliders, version history, and stress and temperature overlays.
 
 **Done when** someone who has never used PicoGK can design, adjust and export a bracket without help.
 
 ## M4. First public release
+
+Epic: [#7](https://github.com/nabeel-w/Patina/issues/7)
 
 Sandboxing on Windows and Linux, signed installers, updates, reports, 3MF, user guide, and basic local model support.
 
@@ -45,11 +53,15 @@ Sandboxing on Windows and Linux, signed installers, updates, reports, 3MF, user 
 
 ## M5. Heat exchangers
 
+Epic: [#8](https://github.com/nabeel-w/Patina/issues/8)
+
 Fluid regions, channel and fin building blocks, thermal formulas, leak checks, and coupled heat and stress.
 
 **Done when** a counterflow design matches a published reference case within a stated error.
 
 ## Backlog
+
+Tracked in the [Backlog milestone](https://github.com/nabeel-w/Patina/milestone/7).
 
 Optimiser, design comparison, fluid flow, more simulation types, ARM on Windows and Linux, PicoGK 3.x, and printing features. See [product](product.md#after-version-1).
 
