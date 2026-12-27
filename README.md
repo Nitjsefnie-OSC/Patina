@@ -46,6 +46,7 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 | --- | --- |
 | Project structure, automated checks and release workflow | **Built** |
 | Running PicoGK without a window, on macOS, Windows and Linux | **Built**, as a test only |
+| Searchable PicoGK reference for agents, with compiled examples | **Built**, as a library with tests. No tool uses it yet |
 | Requirements, design loop, checks and AI connections | Planned, [M1](docs/roadmap.md#m1-design-loop) |
 | FEA, and refining designs from its results | Proposed, [M2](docs/roadmap.md#m2-simulation) |
 | Desktop app | Planned, [M3](docs/roadmap.md#m3-desktop-app) |
