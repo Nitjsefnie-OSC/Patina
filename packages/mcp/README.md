@@ -23,7 +23,7 @@ This has been tested with the MCP SDK's own client, not yet with Claude Code its
 
 A successful reply ends with a suggested next step, and a refusal says what went wrong and what to change. A build only measures: nothing is checked against the requirements yet, and the reply says so.
 
-Not offered yet, because the work they need isn't built: `check` (#22 to #24), `estimate` and `render`, which need new messages to the geometry worker. Saving a version is done by the user with `patina save`.
+Not offered yet: `check`, `estimate` and `render`. Some checks, the formulas and the preview images exist as C# libraries, but the geometry worker has no message to run them yet. Saving a version is done by the user with `patina save`.
 
 ## Rules the tools enforce
 

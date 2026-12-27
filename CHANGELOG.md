@@ -36,6 +36,7 @@ Use only the headings you need, in this order:
 - Every pull request is built and tested on macOS ARM64, Windows x64 and Linux x64, and reports the PicoGK version and a measured volume for each (#10).
 - Starter material list for AlSi10Mg, 316L, Ti-6Al-4V, PLA, PETG and PA12. Every value has a source and a condition, values without a trustworthy source are left out, and you can add your own (#26).
 - Preview images of a part from any angle, with section cuts and failed areas marked. They need no window or display (#28).
+- Checks for mass, size and a single body. Each result is pass, fail or inconclusive, with the value, how it was obtained, and what to change. Loose pieces are listed with their volume and position. No command runs the checks yet (#22).
 - Structural formulas for axial, bending, bearing and hoop stress, cantilever deflection, column buckling and lattice stiffness. Each has a source and a valid range, and is inconclusive outside it (#25).
 - Geometry worker that compiles a C# model, builds it in a separate process, and measures its volume and size. Compile errors give the line, column and code, and a model that crashes does not stop the worker (#12).
 - `patina build <model.cs>` writes an STL and prints the volume, size and time. Set the voxel size with `--voxel`, parameters with `--param` and the file with `--out` (#17).
@@ -43,6 +44,7 @@ Use only the headings you need, in this order:
 - Models declare their largest size with `[MaxSize(x, y, z)]`. Patina uses it to refuse a voxel size that could not fit in memory, and suggests one that does (#13).
 - `patina save` keeps a version with its model, parameters, requirements, measurements and voxels. `patina versions`, `compare`, `restore` and `rebuild` list versions, show what changed, go back to one, and check that it still builds exactly the same (#27).
 - On macOS, models run in a sandbox with no network, no access to your files and no other programs. They can write only to their own build folder. Patina refuses to build if the sandbox can't start, which for now includes Linux and Windows (#14).
+- Models that use files, the network, other programs, threads, reflection or a viewer window are refused before they run, with the line, the call and what to do instead. The sandbox is still what provides the safety (#15).
 - Large lattices are measured about 10 times faster. A 100 mm gyroid cube with 0.25 mm voxels takes 3 seconds (#101).
 - A model whose surface has holes is refused with an explanation. Before, it gave a wrong volume and a broken STL (#101).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.
