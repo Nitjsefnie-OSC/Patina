@@ -26,7 +26,7 @@ public static partial class Generator
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>The PicoGK assembly the worker uses.</summary>
+    /// <summary>The PicoGK assembly that models are compiled against, through Patina.Sdk.</summary>
     public static Assembly PicoGK => typeof(PicoGK.Library).Assembly;
 
     public static Reference Build(Assembly assembly, string documentationPath, string examplesFolder)

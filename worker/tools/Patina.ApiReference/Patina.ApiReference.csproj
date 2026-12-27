@@ -7,7 +7,7 @@
     <CopyDocumentationFilesFromPackages>true</CopyDocumentationFilesFromPackages>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Gets PicoGK through the worker, so the reference always matches the version the worker uses. -->
-    <ProjectReference Include="../../src/Patina.Worker/Patina.Worker.csproj" />
+    <!-- Gets PicoGK through Patina.Sdk, which models compile against, so the reference matches what models can use. -->
+    <ProjectReference Include="../../src/Patina.Sdk/Patina.Sdk.csproj" />
   </ItemGroup>
 </Project>

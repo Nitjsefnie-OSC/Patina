@@ -159,10 +159,10 @@
       "patina-api-reference": {
         "type": "Project",
         "dependencies": {
-          "patina-worker": "[0.0.0, )"
+          "Patina.Sdk": "[0.0.0, )"
         }
       },
-      "patina-worker": {
+      "patina.sdk": {
         "type": "Project",
         "dependencies": {
           "PicoGK": "[2.4.1, 2.4.1]"

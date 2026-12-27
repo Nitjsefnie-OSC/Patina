@@ -18,8 +18,8 @@ import {
 const root = join(import.meta.dir, "..", "..", "..");
 
 describe("the committed reference", () => {
-  test("is for the PicoGK version the worker pins", async () => {
-    const project = await readFile(join(root, "worker/src/Patina.Worker/Patina.Worker.csproj"), "utf8");
+  test("is for the PicoGK version models are compiled against", async () => {
+    const project = await readFile(join(root, "worker/src/Patina.Sdk/Patina.Sdk.csproj"), "utf8");
     const pinned = /Include="PicoGK" Version="\[([\d.]+)\]"/.exec(project)?.[1];
     expect(reference.package).toBe("PicoGK");
     expect(reference.version).toBe(pinned ?? "missing");
