@@ -12,10 +12,17 @@ export function watchClose(inner: Transport): { transport: Transport; closed: Pr
     done = resolve;
   });
   const transport: Transport = {
-    start: () => inner.start(),
+    // If the connection can't start, nothing will close it, so say it has ended.
+    start: () =>
+      inner.start().catch((error) => {
+        done();
+        throw error;
+      }),
     send: (message, options) => inner.send(message, options),
     close: () => inner.close(),
+    ...(inner.setProtocolVersion && { setProtocolVersion: (version) => inner.setProtocolVersion?.(version) }),
   };
+  Object.defineProperty(transport, "sessionId", { get: () => inner.sessionId });
   inner.onmessage = (message, extra) => transport.onmessage?.(message, extra);
   inner.onerror = (error) => transport.onerror?.(error);
   inner.onclose = () => {

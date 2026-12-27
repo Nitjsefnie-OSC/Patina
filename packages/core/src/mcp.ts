@@ -1,7 +1,8 @@
 // "patina mcp": serves Patina's tools to the user's own agent, such as Claude Code, over MCP (#30). The tools
 // themselves are in packages/mcp. This file gives them the core's builds and versions.
-import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -25,7 +26,8 @@ export function parseMcp(args: string[]): { project: string } {
     throw new UsageError(error instanceof Error ? error.message : String(error));
   }
   const project = resolve(values.project);
-  if (!existsSync(project)) throw new UsageError(`There is no folder at ${project}.`);
+  if (!statSync(project, { throwIfNoEntry: false })?.isDirectory())
+    throw new UsageError(`There is no folder at ${project}.`);
   return { project };
 }
 
@@ -49,6 +51,8 @@ export function projectCore(project: string, build: typeof runBuild = runBuild):
       // Built in the system's temporary folder, because PicoGK can't write to every path on Windows.
       const folder = await mkdtemp(join(tmpdir(), "patina-"));
       try {
+        // currentModel follows a linked folder, so an agent could otherwise see text from a file outside the project.
+        await refuseLink(join(project, "model"));
         const model = await versions.currentModel();
         modelPath = model.path;
         const limits = readLimits(model.path);
@@ -59,7 +63,14 @@ export function projectCore(project: string, build: typeof runBuild = runBuild):
         await refuseLink(join(project, ".patina"));
         await refuseLink(out);
         await mkdir(join(project, ".patina"), { recursive: true });
-        await copyFile(result.stlPath, out);
+        // Copied beside it and renamed, so that a hard link or a link made meanwhile is replaced, not written through.
+        const copying = `${out}.${randomUUID()}.tmp`;
+        try {
+          await copyFile(result.stlPath, copying);
+          await rename(copying, out);
+        } finally {
+          await rm(copying, { force: true });
+        }
         const { min, max } = result.bounds;
         return {
           ok: true,

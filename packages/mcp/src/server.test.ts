@@ -189,6 +189,19 @@ describe("propose_requirements", () => {
     expect(text).toContain("same as the approved one");
   });
 
+  test("never reads or writes through a link", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
+    try {
+      await symlink(outside, join(project, ".patina"));
+      const { text, isError } = await call("propose_requirements", { text: looser, reason: "More" });
+      expect(isError).toBe(true);
+      expect(text).toContain("is a link");
+      expect(await readdir(outside)).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   test("needs a reason", async () => {
     const { isError } = await call("propose_requirements", { text: looser, reason: " " });
     expect(isError).toBe(true);

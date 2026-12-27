@@ -65,6 +65,7 @@ describe("patina mcp options", () => {
     expect(() => parseMcp(["--project", join(folder, "nowhere")])).toThrow(UsageError);
     expect(() => parseMcp(["--colour", "red"])).toThrow(UsageError);
     expect(() => parseMcp(["extra"])).toThrow(UsageError);
+    expect(() => parseMcp(["--project", join(folder, "model", "Part.cs")])).toThrow("There is no folder at");
   });
 });
 
@@ -149,6 +150,54 @@ describe("builds for the MCP tools", () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  test("never build a model reached through a link", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
+    try {
+      await writeFile(join(outside, "Secret.cs"), "// secret\n");
+      await rm(join(folder, "model"), { recursive: true });
+      await symlink(outside, join(folder, "model"));
+      const seen: BuildParams[] = [];
+      const folderLink = await projectCore(folder, fakeBuild(seen)).build(request, () => {}, live());
+      expect(folderLink).toMatchObject({ ok: false, message: expect.stringContaining("is a link") });
+
+      await rm(join(folder, "model"));
+      await mkdir(join(folder, "model"));
+      await symlink(join(outside, "Secret.cs"), join(folder, "model", "Secret.cs"));
+      const fileLink = await projectCore(folder, fakeBuild(seen)).build(request, () => {}, live());
+      // A linked file doesn't count as a model at all.
+      expect(fileLink).toMatchObject({ ok: false, message: expect.stringContaining("There is no model") });
+      expect(seen).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("replace a link at the part's own path instead of writing through it", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
+    try {
+      await writeFile(join(outside, "target.stl"), "untouched");
+      await mkdir(join(folder, ".patina"));
+      await symlink(join(outside, "target.stl"), join(folder, LAST_BUILD));
+      const result = await projectCore(folder, fakeBuild()).build(request, () => {}, live());
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("is a link") });
+      expect(await readFile(join(outside, "target.stl"), "utf8")).toBe("untouched");
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("stop a build cancelled part way, and keep nothing", async () => {
+    const controller = new AbortController();
+    const cancelling: typeof runBuild = async (params, signal, onStage) => {
+      const built = await fakeBuild()(params, signal, onStage);
+      controller.abort();
+      return built;
+    };
+    const result = await projectCore(folder, cancelling).build(request, () => {}, controller.signal);
+    expect(result).toEqual({ ok: false, message: "The build was cancelled.", compileErrors: false });
+    expect(readdirSync(folder).sort()).toEqual(["model"]);
   });
 
   test("compare says when a version doesn't exist", async () => {

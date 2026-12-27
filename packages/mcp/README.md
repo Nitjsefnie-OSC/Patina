@@ -8,7 +8,7 @@ Start it with `patina mcp`, in a project folder or with `--project <folder>`. It
 claude mcp add patina -- bun /path/to/patina/packages/core/src/cli.ts mcp --project /path/to/project
 ```
 
-This has been tested with the MCP SDK's own client, not yet with Claude Code itself. `build` runs the model, so like `patina build` it works only on macOS for now.
+This has been tested with the MCP SDK's own client, not yet with Claude Code itself. `build` runs the model, so like `patina build` it works only on macOS for now. The tests use a stand-in for the geometry worker, so a build over MCP has not yet run with the real worker.
 
 ## Tools
 
@@ -21,13 +21,13 @@ This has been tested with the MCP SDK's own client, not yet with Claude Code its
 | `set_params` | Changes values in `params.json`. `null` goes back to the model's default |
 | `compare` | Reports what changed between two saved versions |
 
-Every reply ends with a suggested next step, and a failed one says what went wrong. A build only measures: nothing is checked against the requirements yet, and the reply says so.
+A successful reply ends with a suggested next step, and a refusal says what went wrong and what to change. A build only measures: nothing is checked against the requirements yet, and the reply says so.
 
 Not offered yet, because the work they need isn't built: `check` (#22 to #24), `estimate` and `render`, which need new messages to the geometry worker. Saving a version is done by the user with `patina save`.
 
 ## Rules the tools enforce
 
-- They read and write only inside the project folder: `model/`, `params.json`, `.patina/proposals/` and `.patina/last-build.stl`. They never follow a link out of it.
+- They write only inside the project folder: `model/`, `params.json`, `.patina/proposals/` and `.patina/last-build.stl`. They refuse to read or write those, or `requirements.yaml`, through a link. Like `patina build`, a build also reads `patina.yaml` from the project or a folder above it, for its limits.
 - Requirements change only when the user approves a proposal. There is no command for that yet.
 - One build runs at a time.
 - Text from the model is cleaned of control characters before it is returned.
