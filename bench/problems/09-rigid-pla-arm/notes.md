@@ -18,7 +18,7 @@
 | Young's modulus | 2.2 GPa | Prusament PLA technical data sheet, version 1.0, 20-09-2018 |
 | Yield strength | 37.6 MPa | Prusament PLA technical data sheet, version 1.0, 20-09-2018 |
 
-Copied from `pla-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `pla-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 

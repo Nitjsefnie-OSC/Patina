@@ -18,14 +18,14 @@
 | Young's modulus | 66 GPa | density: EOS AlSi10Mg data sheet; stiffness and yield: Renishaw AlSi10Mg-0403 data sheet |
 | Yield strength | 174 MPa | density: EOS AlSi10Mg data sheet; stiffness and yield: Renishaw AlSi10Mg-0403 data sheet |
 
-Copied from `alsi10mg-lpbf-stress-relieved` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `alsi10mg-lpbf-stress-relieved` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 
-A cantilever 80 mm long, 20 mm wide and 10 mm deep, on a 50 × 30 × 4 mm plate.
+A horizontal arm with a flat underside would break the 45° overhang limit, since z is the build direction. So the arm is a square bar turned 45° on its axis, a diamond, whose faces all lie at 45°. Take a plate 4 mm thick, 30 mm wide and 50 mm tall, and an arm of 12 mm square section reaching 76 mm from it.
 
-- M = 58.84 × 80 = 4707 N·mm, Z = 333.3 mm³, σ = 14.1 MPa, safety factor 174 / 14.1 = 12
-- δ = 58.84 × 80³ / (3 × 66,000 × 1667) = 0.091 mm, under 0.2 mm
-- Volume: 50 × 30 × 4 + 80 × 20 × 10 = 22,000 mm³, mass 58.7 g, under 80 g
+- M = 58.84 × 76 = 4,472 N·mm, Z = 12³ / (6√2) = 203.6 mm³, σ = 22.0 MPa, safety factor 174 / 22.0 = 7.9
+- I = a⁴ / 12 = 1,728 mm⁴, which is the same about any axis for a square, so δ = 58.84 × 76³ / (3 × 66,000 × 1,728) = 0.075 mm, under 0.2 mm
+- Volume: 76 × 12² + 4 × 30 × 50 = 16,944 mm³, mass 45.2 g, under 80 g
 
-A solid bar works but is heavy. A ribbed or lattice-filled arm should reach the same stiffness with less mass, which is what the benchmark is for.
+A solid bar works. A ribbed or lattice-filled arm should reach the stiffness needed with less mass, which is what the benchmark is for. The request asks for a downward load only, so sideways shaking is out of scope.

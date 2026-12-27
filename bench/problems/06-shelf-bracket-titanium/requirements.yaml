@@ -9,7 +9,7 @@ loads:
 supports:
   - region: bolt_holes
     fixed: all
-    source: "Bolted through the back plate"
+    source: "Bolted to the wall through the back plate, from the request"
 requirements:
   - { check: safety_factor, min: 2, load: shelf load, source: "From the request" }
   - { check: mass, max: 120, unit: g, source: "From the request" }

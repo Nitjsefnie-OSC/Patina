@@ -18,13 +18,14 @@
 | Young's modulus | 1.4 GPa | Prusament PETG technical data sheet, page 2 |
 | Yield strength | 30 MPa | Prusament PETG technical data sheet, page 2 |
 
-Copied from `petg-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `petg-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 
-A cantilever arm 40 mm long, 15 mm wide and 12 mm deep, on a back plate 50 × 20 × 5 mm.
+A horizontal arm with a flat underside would break the 45° overhang limit, since z is the build direction. So the arm is a square bar turned 45° on its axis, a diamond, whose faces all lie at 45°. Take a back plate 5 mm thick, 20 mm wide and 50 mm tall, and an arm of 12 mm square section reaching 35 mm from it, so the whole hook sticks out 40 mm.
 
-- M = 78.45 × 40 = 3138 N·mm, Z = 15 × 12² / 6 = 360 mm³, σ = 8.7 MPa, safety factor 30 / 8.7 = 3.4
-- Volume: 50 × 20 × 5 + 40 × 15 × 12 = 12,200 mm³, mass 15.5 g, under 35 g
+- M = 78.45 × 35 = 2,746 N·mm, Z = 12³ / (6√2) = 203.6 mm³, σ = 13.5 MPa, safety factor 30 / 13.5 = 2.2
+- Volume: 35 × 12² + 5 × 20 × 50 = 10,040 mm³, mass 12.8 g, under 35 g
+- The diamond is 17 mm across its corners, so it fits the 20 mm width.
 
-A plain hook passes easily. The tip needs a lip so the bag doesn't slide off, which doesn't change the result.
+A plain hook passes, with a little margin on strength. The tip needs a lip so the bag doesn't slide off, which doesn't change the result.

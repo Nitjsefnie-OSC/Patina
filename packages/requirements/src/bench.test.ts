@@ -46,6 +46,22 @@ describe.each(problems)("%s", (name) => {
     expect(result.value.loads.length).toBeGreaterThan(0);
   });
 
+  test("every limit's number appears in the request", async () => {
+    const text = await readFile(join(folder, name, "requirements.yaml"), "utf8");
+    const request = await readFile(join(folder, name, "request.md"), "utf8");
+    const result = parseRequirements(text, { materials });
+    if (!result.ok) return;
+    for (const requirement of result.value.requirements) {
+      for (const limit of [requirement.min, requirement.max]) {
+        if (!limit) continue;
+        for (const value of [limit.value].flat()) {
+          const pattern = new RegExp(`(?<![\\d.])${String(value).replace(".", "\\.")}(?![\\d])`);
+          expect(pattern.test(request), `${requirement.check} limit ${value} isn't in request.md`).toBe(true);
+        }
+      }
+    }
+  });
+
   test("every load, support and requirement says where it comes from", async () => {
     const text = await readFile(join(folder, name, "requirements.yaml"), "utf8");
     const result = parseRequirements(text, { materials });

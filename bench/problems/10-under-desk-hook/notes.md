@@ -18,7 +18,7 @@
 | Young's modulus | 1.4 GPa | Prusament PETG technical data sheet, page 2 |
 | Yield strength | 30 MPa | Prusament PETG technical data sheet, page 2 |
 
-Copied from `petg-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `petg-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 

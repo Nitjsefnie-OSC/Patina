@@ -19,15 +19,16 @@
 | Young's modulus | 2.2 GPa | Prusament PLA technical data sheet, version 1.0, 20-09-2018 |
 | Yield strength | 37.6 MPa | Prusament PLA technical data sheet, version 1.0, 20-09-2018 |
 
-Copied from `pla-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `pla-fdm` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 
-Treat the top arm as a cantilever 60 mm long, with the whole load at its tip, which is the worst place. Take a solid rectangular arm 20 mm wide and 8 mm deep, and a back plate the same size.
+A horizontal arm with a flat underside would break the 45° overhang limit, since z is the build direction. So the arm is a square bar turned 45° on its axis, a diamond, whose faces all lie at 45°. Take a back plate 5 mm thick, 30 mm wide and 60 mm tall, and an arm of 12 mm square section reaching 55 mm from it, with the whole load at its tip, which is the worst place.
 
-- Bending moment at the root: M = F L = 49.03 × 60 = 2942 N·mm
-- Section modulus: Z = b h² / 6 = 20 × 8² / 6 = 213.3 mm³
-- Stress: σ = M / Z = 13.8 MPa, so the safety factor is 37.6 / 13.8 = 2.7, above 2
-- Volume: 2 × 60 × 20 × 8 = 19,200 mm³, so the mass is 19.2 cm³ × 1.24 g/cm³ = 23.8 g, under 40 g
+- Bending moment at the root: M = F L = 49.03 × 55 = 2,697 N·mm
+- Section modulus of a square about its diagonal: Z = a³ / (6√2) = 12³ / 8.485 = 203.6 mm³
+- Stress: σ = M / Z = 13.2 MPa, so the safety factor is 37.6 / 13.2 = 2.8, above 2
+- Volume: 55 × 12² + 5 × 30 × 60 = 16,920 mm³, so the mass is 16.92 cm³ × 1.24 g/cm³ = 21.0 g, under 40 g
+- The diamond is 17 mm across its corners, so it fits the 30 mm width.
 
-A simple L-bracket meets every limit with room to spare. This uses beam theory and ignores the corner, where a fillet will be needed.
+A simple bracket meets every limit with room to spare. This uses beam theory and ignores the corner, where a fillet will be needed.

@@ -18,13 +18,13 @@
 | Young's modulus | 110 GPa | EOS Titanium Ti64 400W material data sheet, 07.2022 |
 | Yield strength | 860 MPa (stated minimum) | EOS Titanium Ti64 400W material data sheet, 07.2022 |
 
-Copied from `ti-6al-4v-lpbf-heat-treated` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. Printed parts vary; the list uses the weakest published direction.
+Copied from `ti-6al-4v-lpbf-heat-treated` in the [material list](../../../worker/src/Patina.Checks/Materials/materials.yaml), which gives each value's condition and full reference. The direction each value was measured in differs between values, so check its condition there before relying on it.
 
 ## Hand check
 
-An L-bracket with a top arm and back plate, each 60 × 40 × 4 mm, and the load at the arm's tip.
+A horizontal arm with a flat underside would break the 45° overhang limit, since z is the build direction. So the arm is a square bar turned 45° on its axis, a diamond, whose faces all lie at 45°. Take a back plate 4 mm thick, 40 mm wide and 60 mm tall, and an arm of 10 mm square section reaching 56 mm from it, with the load at its tip.
 
-- M = 500 × 60 = 30,000 N·mm, Z = 40 × 4² / 6 = 106.7 mm³, σ = 281 MPa, safety factor 860 / 281 = 3.1
-- Volume: 2 × 60 × 40 × 4 = 19,200 mm³, mass 84.7 g, under 120 g
+- M = 500 × 56 = 28,000 N·mm, Z = 10³ / (6√2) = 117.9 mm³, σ = 238 MPa, safety factor 860 / 238 = 3.6
+- Volume: 56 × 10² + 4 × 40 × 60 = 15,200 mm³, mass 67.0 g, under 120 g
 
 The yield strength is the data sheet's stated minimum, not the typical value, so this is on the safe side.

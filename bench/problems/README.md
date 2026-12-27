@@ -30,5 +30,5 @@ Ten bracket problems for the benchmark ([#41](https://github.com/nabeel-w/Patina
 
 - **No known workable designs yet.** #41 asks for one per problem, as a Patina model. That needs the building blocks from #21, so the hand checks stand in for now.
 - **Not reviewed by an engineer.** The loads and materials were chosen to be realistic for home and light workshop use, but nobody other than the author has reviewed them.
-- **Load directions use one convention:** z is up, and x points away from the wall. Regions are named here, but no model defines them yet (#20).
+- **One convention for directions:** z is up and is also the build direction, so the overhang limit is measured from the xy plane. x points away from the wall or frame. Regions are named here, but no model defines them yet (#20).
 - `patina bench` (#40) doesn't run these yet.
