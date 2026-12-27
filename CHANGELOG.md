@@ -29,3 +29,4 @@ Use only the headings you need, in this order:
 - Project structure for TypeScript, C# and Rust, with one command each to set up, check, test and build (#9).
 - Every pull request is built and tested on macOS ARM64, Windows x64 and Linux x64, and reports the PicoGK version and a measured volume for each (#10).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.
+- `requirements.yaml` is read and validated, with the line and a suggested fix for each mistake, units converted in one place, and agent proposals kept apart until the user approves them (#19).

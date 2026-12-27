@@ -79,7 +79,8 @@ A project is an ordinary folder that works with Git and can be opened without Pa
 ```text
 bracket/
   patina.yaml            name, material, process, voxel sizes
-  requirements.yaml      limits and load cases
+  requirements.yaml      limits and load cases, approved by the user
+  requirements-history.jsonl  every approved or rejected change
   model/Bracket.cs       the current model
   versions/
     0005/
@@ -89,6 +90,7 @@ bracket/
       part.vdb           voxels
       preview.png
   .patina/session.db     chat and tool history (not committed)
+  .patina/proposals/     requirement changes waiting for approval (not committed)
 ```
 
 Requirements are plain text:
@@ -97,7 +99,8 @@ Requirements are plain text:
 loads:
   - name: shelf load
     region: load_face
-    force: [0, 0, -500]     # N
+    force: [0, 0, -500]
+    unit: N
 supports:
   - region: bolt_holes
     fixed: all
@@ -107,6 +110,8 @@ requirements:
   - { check: min_wall,        min: 1.5, unit: mm }
   - { check: overhang_angle,  min: 45,  unit: deg }
 ```
+
+The format, its checks, units and errors are described in [packages/requirements](../packages/requirements/README.md).
 
 Each result records the PicoGK version, voxel size, solver version and a hash of the inputs. Two results are comparable only when those match.
 
