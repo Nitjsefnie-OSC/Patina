@@ -1,69 +1,56 @@
 # Roadmap
 
-Each milestone ends with something that works and a test that proves it. We don't start the next one until the test passes.
+Each milestone ends with something that works and a test that proves it. We don't start the next one until the test passes. Work is tracked in [GitHub milestones](https://github.com/nabeel-w/Patina/milestones), with one or more [epics](https://github.com/nabeel-w/Patina/issues?q=is%3Aissue+label%3Aepic) in each.
 
-## 0. Foundations
+## M0. Foundations
 
-Prove the risky parts before building interfaces.
-
-- Repository, builds and tests on macOS, Windows and Linux
-- Geometry worker that compiles and runs a model in a separate process
-- First system sandbox, on macOS
-- Bundled .NET, with no install needed
+Prove the risky parts before building interfaces: a sandboxed geometry worker, bundled .NET, builds on three platforms, and answers on subscription terms.
 
 **Done when** the example bracket builds from one command on all three platforms, and a model that loops forever or tries to open a file is stopped cleanly.
 
-## 1. Design loop in the terminal
+## M1. Design loop
 
-- Agent loop, tools and the first providers: Anthropic, OpenAI-compatible and Ollama
-- Requirements file, level 1 checks and formulas
-- Version history
-- Basic terminal interface
-- Benchmark with ten bracket problems
+Three epics:
 
-**Done when** the agent solves a bracket problem from a plain-language request, and the benchmark reports solve rate and cost for at least one cloud and one local model.
+- **Design tools and checks.** Requirements, level 1 checks, formulas, versions, previews and building blocks.
+- **Bring your own subscription.** MCP server, Claude Code, ChatGPT plan, other agents and API keys.
+- **Terminal app and benchmark.** The first interface, and ten bracket problems to measure against.
 
-## 2. Simulation
+**Done when** a user can go from a plain-language request to a checked bracket using only their own Claude or ChatGPT subscription, and the benchmark reports a solve rate for each.
 
-- Stress and heat solver with its validation cases
-- Two-resolution test and inconclusive results
-- Fine-tuning from failed locations
+## M2. Simulation
 
-**Done when** every validation case meets its published error limit and refining the voxels improves the answer.
+Stress and heat solver, validation cases, the two-resolution test and inconclusive results.
 
-## 3. Desktop app
+**Done when** every validation case meets its published error limit, and refining the voxels improves the answer.
 
-- Conversation, 3D viewer, requirements, sliders and history
-- Overlays for stress and temperature
-- Remaining providers, keychain storage and cost limits
-- MCP server
+## M3. Desktop app
+
+Agent panel, 3D viewer, requirements, sliders, version history, and stress and temperature overlays.
 
 **Done when** someone who has never used PicoGK can design, adjust and export a bracket without help.
 
-## 4. First public release
+## M4. First public release
 
-- Sandbox on Windows and Linux
-- Signed installers and automatic updates
-- Reports, 3MF export, user guide and examples
+Sandboxing on Windows and Linux, signed installers, updates, reports, 3MF, user guide, and basic local model support.
 
 **Done when** a new user can go from download to exported part on each platform.
 
-## 5. Heat exchangers
+## M5. Heat exchangers
 
-- Channel and fin building blocks, with separate fluid regions
-- Heat and pressure-drop formulas, with leak and wall checks between fluids
-- Coupled heat and stress
+Fluid regions, channel and fin building blocks, thermal formulas, leak checks, and coupled heat and stress.
 
 **Done when** a counterflow design matches a published reference case within a stated error.
 
-## Later
+## Backlog
 
-Optimiser, design comparison, ARM on Windows and Linux, PicoGK 3.x, slicer handoff and fluid flow. See [product](product.md#after-version-1).
+Optimiser, design comparison, fluid flow, more simulation types, ARM on Windows and Linux, PicoGK 3.x, and printing features. See [product](product.md#after-version-1).
 
 ## Main risks
 
 | Risk | What we do about it |
 | --- | --- |
+| A provider changes its subscription terms | Several routes, all using the same tools. Confirm terms in M0 and check again before release |
 | Models write poor PicoGK code | Building blocks, generated API reference, and early measurement by benchmark |
 | Simulation is too slow or uses too much memory | Coarse size while iterating, fine size only to confirm, GPU if needed |
 | Voxel stress misleads people | Three-state results, published errors, clear limits |

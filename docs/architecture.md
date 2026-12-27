@@ -8,15 +8,15 @@ Patina is three programs that talk to each other. Splitting them this way means 
 flowchart TB
   GUI["Desktop app<br/>Tauri · Next.js · shadcn"]
   TUI["Terminal app<br/>OpenTUI"]
-  MCP["Other agents<br/>via MCP"]
+  MCP["User's own agent<br/>Claude Code and others"]
   CORE["Core<br/>TypeScript on Bun<br/>agent loop · providers · projects"]
   WORKER["Geometry worker<br/>C# / .NET<br/>compile · checks · solver"]
   RUN["Sandboxed run<br/>one process per build<br/>generated code + PicoGK"]
-  LLM["AI models<br/>cloud or local"]
+  LLM["AI models<br/>ChatGPT plan, API key or local"]
 
   GUI --> CORE
   TUI --> CORE
-  MCP --> CORE
+  MCP -- "Patina tools over MCP" --> CORE
   CORE <--> LLM
   CORE --> WORKER
   WORKER --> RUN
@@ -122,6 +122,7 @@ API keys are stored in the system keychain and never reach the geometry worker.
 ## How the parts communicate
 
 - The interfaces and the core exchange JSON-RPC messages. The desktop app starts the core as a bundled Tauri sidecar and talks to it over standard input and output, so no network port is opened.
+- The user's own agent runs as a separate program. Patina starts it, passes it the address of Patina's MCP server, and never reads its login.
 - Meshes and simulation results are written to files and loaded by path. They are too large to send as messages.
 - Preview meshes are simplified for display. Checks always use the full voxels.
 

@@ -39,8 +39,10 @@ PicoGK is good at shapes that conventional CAD struggles with, such as lattices,
 | Parameter sliders | Generated from the model code. Moving one rebuilds the part without an AI call |
 | Version history | Each version stores code, parameters, requirements and results, and can be compared or restored |
 | Terminal interface | The same loop, projects and results as the desktop app |
-| Provider choice | Cloud keys or local models, with cost shown for each session |
-| MCP server | Other agents, including Claude Code, can use Patina's tools |
+| Bring your own subscription | Works through the user's own Claude Code or ChatGPT plan, with no API key |
+| API keys | Major providers supported, with cost shown for each session |
+| MCP server | Any agent that supports MCP can use Patina's tools |
+| Local models | Basic support through Ollama and compatible servers. A backup, not a focus |
 | Export and report | STL, 3MF and VDB, plus a report another engineer can follow |
 
 ### After version 1
@@ -50,17 +52,16 @@ Ordered by how much we expect each to help:
 1. **Optimiser.** Searches parameters automatically, for example "lightest version that still passes". It uses ordinary numerical search, so it costs no tokens.
 2. **Model benchmark.** `patina bench` runs a fixed set of design problems and reports which AI models solve them, and at what cost.
 3. **Design comparison.** Explore several concepts at once and plot mass against stiffness.
-4. **Print cost and time estimate.**
-5. **Slicer handoff.** Send parts to OrcaSlicer or Bambu Studio.
-6. **Test feedback.** Enter measured results from a real print and compare them with predictions.
-7. **Shared model library.** Reusable, verified building blocks.
-8. **Fluid flow simulation** for heat exchangers.
-9. **Fatigue, buckling and vibration checks** by simulation.
+4. **Fluid flow simulation** for heat exchangers.
+5. **Fatigue, buckling and vibration checks** by simulation.
+6. **Shared model library.** Reusable, verified building blocks.
+7. **Printing features.** Cost and time estimates, slicer handoff, and comparing predictions with measured prints.
 
 ## Out of scope
 
 - **General CAD.** No sketching, constraints or drawings. Other tools do this well.
 - **STEP export.** PicoGK works in voxels and meshes, so it has no exact surfaces to export.
+- **Printing itself.** Version 1 ends at a checked, exported file. Printability checks stay, because they shape the design.
 - **Certification.** Patina supports an engineer's judgement and does not replace it.
 - **A hosted service.** Patina runs on your machine. Only the prompts you send to a cloud model leave it.
 
@@ -71,4 +72,4 @@ These are measured with the benchmark from the first milestone onward:
 - **Solve rate:** share of benchmark problems that end with every requirement passing
 - **False pass rate:** share of reported passes that an independent, finer analysis overturns. This is the number we care about most.
 - **Attempts and cost** per solved problem
-- **Solve rate on local models,** so support for them is real rather than nominal
+- **Solve rate for each way of connecting,** so that subscription users get results as good as API users

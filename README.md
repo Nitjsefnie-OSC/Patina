@@ -42,7 +42,7 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 
 ## What it will do
 
-- **Work with the model you already have.** Anthropic, OpenAI, Amazon Bedrock, OpenRouter, Vercel AI Gateway, Ollama, or any OpenAI-compatible local server.
+- **Use the AI subscription you already pay for.** Work through your own Claude Code or ChatGPT plan. API keys for Anthropic, OpenAI, Amazon Bedrock, OpenRouter and Vercel AI Gateway also work, with local models as a backup.
 - **Check designs at three levels.** Geometry and printability, engineering formulas, then stress and heat simulation run directly on the voxels.
 - **Keep every version.** Code, parameters, requirements and results are saved together, so any part can be rebuilt.
 - **Give you sliders.** Parameters in the model become controls, with no AI call needed to change one.
@@ -70,6 +70,7 @@ macOS on Apple Silicon, Windows x64 and Linux x64. These are the platforms PicoG
 | [Roadmap](docs/roadmap.md) | Milestones and what finishes each one |
 | [Landscape](docs/landscape.md) | Similar projects and what we learned from them |
 | [Decisions](docs/decisions.md) | Choices made, why, and what is still open |
+| [Milestones](https://github.com/nabeel-w/Patina/milestones) and [epics](https://github.com/nabeel-w/Patina/issues?q=is%3Aissue+label%3Aepic) | Planned work, broken into issues |
 
 ## Safety
 

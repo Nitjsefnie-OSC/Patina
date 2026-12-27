@@ -39,7 +39,7 @@ A second **reviewer** prompt reads each finished design and looks for gaps: a mi
 | `set_params` | Changes parameters without editing code |
 | `compare` | Reports differences between versions |
 
-The same tools are offered over MCP.
+The same tools are offered over MCP, which is how Claude Code uses them.
 
 ## Helping models write PicoGK code
 
@@ -50,31 +50,48 @@ PicoGK is a small, specialised library, so we expect models to invent methods th
 - **Compiler errors** returned with the closest real method names
 - **Building blocks** such as plates, bolt holes, ribs, gyroid infill and channels, so that most parts need little raw geometry code
 
-## Model providers
+## Connecting an AI model
 
-| Provider | How it connects |
-| --- | --- |
-| Anthropic, OpenAI | API key |
-| Amazon Bedrock | AWS credentials |
-| OpenRouter, Vercel AI Gateway | API key |
-| Ollama | Local, detected automatically |
-| LM Studio, llama.cpp, vLLM and similar | Any OpenAI-compatible address |
+We expect most people to use a frontier model through a subscription they already have. Patina is designed for that first.
 
-These are built on the Vercel AI SDK. Each project can use different models for designing, reviewing and summarising.
+| Priority | Route | How it works |
+| --- | --- | --- |
+| 1 | **Claude subscription** | Patina opens the user's own, unmodified Claude Code in a panel, with Patina's tools connected over MCP |
+| 1 | **ChatGPT subscription** | "Continue with ChatGPT" sign-in, used by Patina's built-in agent |
+| 2 | **API key** | Anthropic, OpenAI, Amazon Bedrock, OpenRouter and Vercel AI Gateway, through the built-in agent |
+| 2 | **Other agents** | Gemini CLI, GitHub Copilot CLI, OpenCode and others, through the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) or plain MCP |
+| 3 | **Local models** | Ollama or any OpenAI-compatible server. A backup |
 
-### Using a subscription
+### Claude
 
-Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party apps to offer Claude.ai login or to route requests through a user's plan. Patina will not ask for those credentials.
+Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party apps to offer Claude.ai login or to route requests through a user's plan. The same page says people may sign in to the unmodified Claude Code with their own subscription. So Claude Code handles the login and the thinking, and Patina supplies the geometry and checks. Patina never sees the credentials.
 
-Instead, people with a subscription can connect Patina's MCP server to an agent they already use, such as Claude Code. That agent does the thinking under their own plan, and Patina supplies the geometry and checks. We will review other providers' terms before offering any subscription sign-in.
+An ACP adapter for Claude exists, but it wraps the Agent SDK, which Anthropic's docs point to API keys for. We will not use it with subscriptions unless Anthropic confirms that is allowed.
+
+### ChatGPT
+
+OpenAI [documents](https://developers.openai.com/siwc) plan usage for open-source and locally hosted apps. Another of its pages says the program is limited to selected partners, so we need to confirm access before relying on it. If it isn't available to us, ChatGPT users can connect Codex over ACP or MCP, where Codex handles its own login.
+
+OpenAI's rules include the "Continue with ChatGPT" button label, a notice while plan usage is active, and a link to manage usage. Tokens must be stored so that only the user can read them.
+
+### What this means for the design
+
+When someone uses Claude Code, Patina does not control the conversation. **So the rules live in the tools, not in the prompt:**
+
+- Tools refuse to change a requirement without the user's approval in Patina.
+- Only `check` at the fine voxel size can mark a version as passed.
+- Every tool reply includes the failed numbers and a suggested next step, so any capable agent can follow the loop.
+- The built-in agent uses the same tools and gets no special powers.
+
+An external agent also has its own tools, such as a shell, which run under that agent's permissions and outside Patina's sandbox. Patina tells the user this when they connect one.
 
 ### Local models
 
-Smaller models will struggle to write geometry code from scratch. For them, Patina offers a **guided mode**: the model picks a building-block template and sets its parameters, and the optimiser does the fine-tuning. The benchmark will tell us which models need this.
+Smaller models will struggle to write geometry code from scratch. For them, a **guided mode** lets the model pick a building block and set its parameters. The target is a laptop with 16 GB of memory. This comes after everything else.
 
 ## Cost and privacy
 
-- Each session shows tokens and estimated cost, and you can set a limit.
+- With an API key, each session shows tokens and estimated cost, and you can set a limit. With a subscription, usage counts against that plan and Patina links to where you can see it.
 - Long histories are summarised, but requirements and the latest results are always kept word for word.
-- With a local model, nothing leaves your computer. With a cloud model, Patina shows what is sent: your messages, model code, results and any images.
+- With a local model, nothing leaves your computer. With the built-in agent and a cloud model, Patina shows what is sent: your messages, model code, results and any images. With your own agent, that agent's privacy terms apply.
 - No telemetry unless you opt in.

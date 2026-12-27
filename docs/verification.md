@@ -70,6 +70,8 @@ PicoGK's voxels can be used directly as simulation elements, which removes the m
 - **Linear only.** No yielding, large movement, contact, fatigue or impact.
 - **Printed material varies** with direction, machine and heat treatment. Material values carry a source, and users can enter their own test data.
 
+Version 1 ships a small set of common metals and plastics, with only the properties the checks need: density, stiffness, Poisson's ratio, yield strength and thermal conductivity.
+
 ## Proving the checks work
 
 Every check is tested against a known answer before release:

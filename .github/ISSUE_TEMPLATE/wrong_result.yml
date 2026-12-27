@@ -1,0 +1,16 @@
+name: Wrong check result
+description: A check, formula or simulation gave an answer you believe is wrong
+labels: [bug, validation]
+body:
+  - type: input
+    id: check
+    attributes: { label: Which check, placeholder: "min_wall" }
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes: { label: Patina's result, description: "Value, unit, voxel size, and pass, fail or inconclusive." }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Expected result and source, description: "A textbook, a hand calculation, another solver or a measured part." }
+    validations: { required: true }
