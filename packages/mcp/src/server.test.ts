@@ -127,7 +127,14 @@ describe("read_docs", () => {
   });
 
   test("explains how to write a Patina model, with the example bracket", async () => {
-    for (const query of ["template", "IDesign", "Param attribute", "how do I write a design"]) {
+    for (const query of [
+      "template",
+      "IDesign",
+      "Param attribute",
+      "ParamAttribute",
+      "how to write a model",
+      "designs",
+    ]) {
       const { text, isError } = await call("read_docs", { query });
       expect(isError).toBe(false);
       expect(text).toStartWith("How to write a Patina model:");
@@ -138,8 +145,25 @@ describe("read_docs", () => {
   });
 
   test("keeps PicoGK answers free of the model guide", async () => {
-    const { text } = await call("read_docs", { query: "offset voxels" });
+    for (const query of ["offset voxels", "mesh from voxels"]) {
+      const { text } = await call("read_docs", { query });
+      expect(text).not.toContain("How to write a Patina model");
+      expect(text).not.toContain('ask for "template"');
+    }
+  });
+
+  test("only points to the guide when a word could mean PicoGK too", async () => {
+    const { text } = await call("read_docs", { query: "beam lattice parameters" });
+    expect(text).toStartWith('To learn how a Patina model is written, ask for "template".');
     expect(text).not.toContain("How to write a Patina model");
+    expect(text).toContain("found:");
+  });
+
+  test("doesn't break on words that every JavaScript object has", async () => {
+    for (const query of ["constructor", "toString", "valueOf", "__proto__"]) {
+      const { isError } = await call("read_docs", { query });
+      expect(isError).toBe(false);
+    }
   });
 
   test("tells the agent where to start", async () => {
@@ -472,8 +496,46 @@ describe("build", () => {
     });
     const { text, isError } = await call("build");
     expect(isError).toBe(true);
-    expect(text).toContain("params.json sets Plate=8.");
+    expect(text).toContain("This value comes from params.json: Plate=8.");
     expect(text).toContain("set it to null");
+  });
+
+  test("names only the saved values the worker blamed", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Plate: 8, Wall: 50 }));
+    core.next = async () => ({
+      ok: false,
+      message: "Wall is 50 mm, but must be at most 4 mm.",
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text } = await call("build");
+    expect(text).toContain("This value comes from params.json: Wall=50.");
+    expect(text).not.toContain("Plate=8");
+  });
+
+  test("doesn't blame params.json for a value given to this build", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Plate: 5 }));
+    core.next = async () => ({
+      ok: false,
+      message: "Plate is 50 mm, but must be at most 10 mm.",
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text } = await call("build", { parameters: { Plate: 50 } });
+    expect(text).not.toContain("params.json");
+    expect(text).toContain("Next: change the model or its parameters");
+  });
+
+  test("points to the model rules for the other Patina errors", async () => {
+    core.next = async () => ({
+      ok: false,
+      message:
+        'Bracket.cs:1:1: PATINA005: Bracket must declare the largest box it can ever fill, such as "[MaxSize(60, 40, 60)]".',
+      kind: "compile",
+      codes: ["PATINA005"],
+    });
+    const { text } = await call("build");
+    expect(text).toContain("Next: follow the rules for IDesign, [MaxSize] and [Param]");
   });
 
   test("gives the usual advice for a bad value when params.json is empty", async () => {
@@ -574,15 +636,16 @@ describe("compare", () => {
   });
 });
 
-test("the model guide names every namespace that docs/agent.md allows", async () => {
+test("the model guide names every namespace the worker allows", async () => {
   const { MODEL_GUIDE } = await import("./server.ts");
-  const docs = await readFile(join(import.meta.dir, "../../../docs/agent.md"), "utf8");
-  const section = docs.split("### What a model can use")[1]?.split("\n## ")[0] ?? "";
-  const allowed = section
-    .split("\n")
-    .filter((line) => line.startsWith("| `"))
-    .map((line) => line.split("|")[1] ?? "");
-  const names = allowed.flatMap((cell) => [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1] as string));
-  expect(names.length).toBeGreaterThan(5);
-  for (const name of names) expect(MODEL_GUIDE).toContain(name);
+  const screen = await readFile(join(import.meta.dir, "../../../worker/src/Patina.Worker/ModelScreen.cs"), "utf8");
+  const list = screen.split("AllowedNamespaces =")[1]?.split("];")[0] ?? "";
+  const names = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
+  expect(names).toContain("PicoGK.Shapes");
+  // The collections and compiler notes are named as a group.
+  const own = names.filter(
+    (name) => !name.startsWith("System.Collections") && name !== "System.Diagnostics.CodeAnalysis",
+  );
+  for (const name of own) expect(MODEL_GUIDE).toMatch(new RegExp(`(^|[ (])${name.replaceAll(".", "\\.")}[,. )]`, "m"));
+  expect(MODEL_GUIDE).toContain("the collections");
 });

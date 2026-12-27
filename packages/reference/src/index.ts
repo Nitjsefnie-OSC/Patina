@@ -265,7 +265,8 @@ export function suggest(name: string, typeName?: string, limit = 3): string[] {
 function synonymsFor(name: string): string[] {
   const parts = words(name);
   const keys = [parts.join(""), ...parts.toReversed()];
-  return keys.flatMap((key) => synonyms[key] ?? []);
+  // Object.hasOwn, so that a word like "constructor" doesn't find a property every object has.
+  return keys.flatMap((key) => (Object.hasOwn(synonyms, key) ? (synonyms[key] ?? []) : []));
 }
 
 /** How many edits still count as a likely typo. Short names get less room, so "Math" doesn't suggest "Mesh". */

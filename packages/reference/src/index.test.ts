@@ -78,6 +78,13 @@ describe("lookup", () => {
 });
 
 describe("search", () => {
+  test("doesn't break on words that every JavaScript object has", () => {
+    for (const word of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+      expect(() => search(word)).not.toThrow();
+      expect(() => suggest(word)).not.toThrow();
+    }
+  });
+
   test("splits PicoGK names into words", () => {
     expect(words("voxBoolAdd")).toEqual(["bool", "add"]);
     expect(words("fSignedDistance")).toEqual(["signed", "distance"]);
