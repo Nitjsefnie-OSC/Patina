@@ -28,8 +28,11 @@ export type Built = {
   log: string;
 };
 
-/** `message` already says what went wrong, with any compile errors and their hints. */
-export type BuildFailed = { ok: false; message: string; compileErrors: boolean };
+/**
+ * `message` already says what went wrong, with any compile errors and their hints. `kind` is the worker's reason, such
+ * as "compile" or "invalid_parameter", and `codes` the compile error codes, such as "CS1061" or "PATINA006".
+ */
+export type BuildFailed = { ok: false; message: string; kind?: string; codes: string[] };
 
 /** What the tools need from the core. Passed in, so that this package doesn't start workers or read versions itself. */
 export interface Core {
@@ -47,6 +50,21 @@ export type ServerOptions = {
 
 const STAGES: Record<Stage, string> = { compile: "Compiling", build: "Building", measure: "Measuring" };
 const DEFAULT_VOXEL_MM = 0.5;
+/** What a model needs, which PicoGK's reference doesn't cover. Matches Patina.Sdk and "What a model can use" in docs/agent.md. */
+export const MODEL_GUIDE = [
+  "How to write a Patina model:",
+  "- One C# file in model/, with one public class that implements Patina.Sdk.IDesign: Voxels Build(Library lib).",
+  "  All lengths are in mm.",
+  "- Put [MaxSize(x, y, z)] on the class: the largest box the part can fill, in mm, whatever its parameters are.",
+  "- Parameters are public float, double or int fields with a constant default, marked",
+  '  [Param("Label", Unit = "mm", Min = 1, Max = 10)]. Unit, Min and Max are optional.',
+  "- A model may use PicoGK, PicoGK.Shapes, System (such as MathF, Array, Random and Console.WriteLine),",
+  "  System.Numerics, System.Linq, System.Text, System.Globalization, the collections and Patina.Sdk.",
+  "  Files, the network, threads, reflection,",
+  "  Environment, reading from Console, the date and time, PicoGK's viewer, a second Library, and loading or saving",
+  "  files are refused with the error PATINA006.",
+].join("\n");
+
 const NOT_CHECKED =
   "Nothing has been checked against requirements.yaml, so this is not a pass. Only Patina's checks can decide that.";
 
@@ -68,6 +86,15 @@ async function answer(work: () => Promise<CallToolResult>): Promise<CallToolResu
   }
 }
 
+/** The example bracket, which Patina's own tests build, as a model that is known to work. */
+function exampleModel(): string {
+  const path = join(import.meta.dir, "../../../examples/bracket/model/Bracket.cs");
+  return readFileSync(path, "utf8").trimEnd();
+}
+
+/** A query about writing a model rather than about PicoGK, such as "IDesign" or "Param". */
+const ABOUT_MODELS = /\b(idesign|param|params|parameters?|maxsize|sdk|patina|template|design)\b/i;
+
 /** The material ids in Patina's material list, so that a proposal can't name one that doesn't exist. */
 function materialIds(): string[] {
   const path = join(import.meta.dir, "../../../worker/src/Patina.Checks/Materials/materials.yaml");
@@ -83,7 +110,16 @@ const valuesText = (values: ParameterValues) => {
 };
 
 export function createServer({ project, core }: ServerOptions): McpServer {
-  const server = new McpServer({ name: "patina", version: manifest.version });
+  const server = new McpServer(
+    { name: "patina", version: manifest.version },
+    {
+      instructions:
+        "Patina designs parts as C# models that use PicoGK. Before writing a new model, call read_docs with " +
+        '"template". Then: write_model, build, read the numbers, change the model or set_params, and build again. ' +
+        "Requirements change only when the user approves a proposal, and only Patina's checks can pass a design.",
+    },
+  );
+  const example = exampleModel();
   const requirements = new RequirementsStore(project, { materials: materialIds() });
   let building = false;
 
@@ -94,7 +130,8 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       description:
         'Searches the PicoGK reference for types and methods by name or description, such as "offset voxels" or ' +
         '"CalculateProperties". Give an example\'s name, such as "ShellAndOffset", to read its code. Use this ' +
-        "before calling a PicoGK method you aren't sure exists.",
+        'before calling a PicoGK method you aren\'t sure exists. Ask for "template" to learn how a Patina model is ' +
+        "written, with a working example.",
       inputSchema: z.object({
         query: z.string().trim().min(1).max(200),
         limit: z.number().int().min(1).max(20).optional(),
@@ -102,9 +139,12 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ query, limit }) => {
-      const example = reference.examples.find((it) => it.name.toLowerCase() === query.toLowerCase());
-      if (example) return reply([`${example.name}: ${example.title}`, "", example.code.trimEnd()]);
+      const named = reference.examples.find((it) => it.name.toLowerCase() === query.toLowerCase());
+      if (named) return reply([`${named.name}: ${named.title}`, "", named.code.trimEnd()]);
+      const guide = ABOUT_MODELS.test(query) ? [MODEL_GUIDE, "", "A working model:", "", example, ""] : [];
       const hits = search(query, limit ?? 8);
+      if (guide.length && hits.length === 0)
+        return reply([...guide, "Next: write your model with write_model, then build it."]);
       if (hits.length === 0)
         return reply([
           `Nothing in the PicoGK reference matches "${query}".`,
@@ -115,6 +155,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
         ? `Next: read an example's code by giving its name, such as "${examples[0]}".`
         : "Next: write the model with these exact names, then build it.";
       return reply([
+        ...guide,
         `${reference.package} ${reference.version}, ${hits.length} found:`,
         "",
         ...hits.map(format),
@@ -165,7 +206,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       description:
         'Creates or changes the project\'s one C# model file in model/. Give the whole file as "code", or ' +
         '"edits" that each replace text appearing exactly once. Give "file", such as "Bracket.cs", only for a ' +
-        "new project. Then call build.",
+        'new project. For a new model, read_docs "template" first. Then call build.',
       inputSchema: z.object({
         file: z.string().max(200).optional(),
         code: z.string().optional(),
@@ -207,7 +248,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
           const saved = await readParameters(project);
           const request = { voxelSizeMm: voxelSizeMm ?? DEFAULT_VOXEL_MM, parameters: { ...saved, ...parameters } };
           const result = await core.build(request, progress(context), context.mcpReq.signal);
-          return describeBuild(result);
+          return describeBuild(result, saved);
         } finally {
           building = false;
         }
@@ -282,13 +323,23 @@ function progress(context: ServerContext): (stage: Stage) => void {
   };
 }
 
-function describeBuild(result: Built | BuildFailed): CallToolResult {
-  if (!result.ok) {
-    const next = result.compileErrors
-      ? "Next: fix these lines with write_model, using read_docs to find the real PicoGK names, then build again."
-      : "Next: change the model or its parameters as the message says, then build again.";
-    return reply([result.message, next], true);
+/** The next step for a failed build, which depends on why it failed. */
+function nextAfterFailure(result: BuildFailed, saved: ParameterValues): string[] {
+  if (result.kind === "compile") {
+    if (result.codes.length && result.codes.every((code) => code.startsWith("PATINA")))
+      return ['Next: use only what a model may use, which read_docs "template" lists. Then build again.'];
+    return ["Next: fix these lines with write_model, using read_docs to find the real PicoGK names, then build again."];
   }
+  if (result.kind === "invalid_parameter" && Object.keys(saved).length)
+    return [
+      `params.json sets ${valuesText(saved)}. A name the model no longer has, or a value outside its limits, fails here.`,
+      "Next: change the value with set_params, or set it to null to use the model's default, then build again.",
+    ];
+  return ["Next: change the model or its parameters as the message says, then build again."];
+}
+
+function describeBuild(result: Built | BuildFailed, saved: ParameterValues): CallToolResult {
+  if (!result.ok) return reply([result.message, ...nextAfterFailure(result, saved)], true);
   const size = result.sizeMm.map((length) => length.toFixed(1)).join(" × ");
   const values = result.parameters.map((it) => `${it.name}=${it.value}`);
   const lines = [

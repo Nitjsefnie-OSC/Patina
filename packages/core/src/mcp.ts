@@ -85,7 +85,8 @@ export function projectCore(project: string, build: typeof runBuild = runBuild):
         };
       } catch (error) {
         if (!(error instanceof PatinaError)) throw error;
-        return { ok: false, message: explain(error, modelPath), compileErrors: error.details?.kind === "compile" };
+        const { kind, diagnostics = [] } = error.details ?? {};
+        return { ok: false, message: explain(error, modelPath), kind, codes: diagnostics.map((it) => it.code) };
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
