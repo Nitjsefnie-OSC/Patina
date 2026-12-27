@@ -6,7 +6,7 @@ This file is for agents working **on** Patina. For the design agent **inside** P
 
 ## Current state
 
-**Design stage.** The repository holds documents, a changelog tool and workflows. `apps/`, `packages/`, `worker/`, `sandbox/` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it.
+**Foundations.** The build works in every language, but there are no features yet. `packages/core`, `packages/protocol`, `worker/` and `sandbox/` are skeletons that only report their versions. `apps/`, `packages/ui` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it.
 
 ## Read before you start
 
@@ -37,7 +37,7 @@ If your work contradicts a document, stop and raise it. Don't quietly build some
 | --- | --- |
 | Core, terminal app | TypeScript on Bun |
 | Desktop app | Tauri 2, Next.js as a static export, shadcn, Tailwind |
-| Geometry worker, checks, solver | C# on .NET 9 |
+| Geometry worker, checks, solver | C# on .NET 10 |
 | Sandbox launcher | Rust |
 
 The desktop interface has no API routes or server actions, because Tauri can't run them. That logic belongs in the core.
@@ -45,14 +45,18 @@ The desktop interface has no API routes or server actions, because Tauri can't r
 ## Commands
 
 ```sh
-node scripts/changelog.mjs check          # validate CHANGELOG.md
-node scripts/changelog.mjs notes 0.1.0    # print one version's notes
-node scripts/changelog.mjs release 0.1.0  # move Unreleased into a version
-node scripts/check-links.mjs              # find broken links between files
-node --test scripts/*.test.mjs             # test the scripts
+bun run setup     # install .NET, Rust and packages into .tools
+bun run check     # formatting, lint, types, changelog and links
+bun run test      # every test
+bun run build     # release builds
+bun run format    # fix formatting
 ```
 
-These need Node 22 or later and no packages.
+You need Bun and Node 22 or later. On macOS you also need the Xcode command line tools, and on Linux a C compiler. `scripts/dev.ts` lists what each command runs.
+
+To run one tool yourself, use the copy in `.tools`, as in `.tools/dotnet/dotnet`, with the variables set in `scripts/tools.ts`.
+
+Dependencies are locked. After changing C# packages, run `bun run setup` and commit the updated `packages.lock.json`.
 
 ## PicoGK notes
 
@@ -80,13 +84,7 @@ PicoGK prefixes names by type, as in `fVolume` and `voxResult`. Use normal C# na
 
 ## Local tools
 
-Install tools into `.tools/` inside this repository, which Git ignores. Don't write outside the repository. For a local .NET SDK, set these first, because its first run otherwise adds a certificate to the user's keychain:
-
-```sh
-export DOTNET_ROOT="$PWD/.tools/dotnet" DOTNET_CLI_HOME="$PWD/.tools/home"
-export NUGET_PACKAGES="$PWD/.tools/nuget"
-export DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
-```
+`bun run setup` installs tools into `.tools/`, which Git ignores. Don't write outside the repository. Always run .NET through `scripts/tools.ts` or with the same variables, because its first run otherwise adds a certificate to the user's keychain.
 
 ## Making a change
 
@@ -97,6 +95,6 @@ export DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_NOLOGO=1 DOTNET_CLI_TELEM
 5. Run the commands above, then open a pull request using the template and include `Closes #12`.
 6. Report honestly what you ran and what you didn't.
 
-Commit messages start with a verb: "Add minimum wall check". Pull requests are squash-merged, so the title becomes the commit message.
+Commit messages start with a verb: "Add minimum wall check". Give pull requests a title in the same style, because it can become the commit message.
 
 Releases are described in [CONTRIBUTING.md](CONTRIBUTING.md#releases). Don't create version tags unless a maintainer asks.

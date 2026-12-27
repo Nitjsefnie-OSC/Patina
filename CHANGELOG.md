@@ -25,4 +25,5 @@ Use only the headings you need, in this order:
 - Product, architecture, agent, verification and design documents, with a roadmap from M0 to M5.
 - Logo, colour palette, and mock-ups for the desktop and terminal apps.
 - Contribution guide, issue forms, and guides for coding agents.
+- Project structure for TypeScript, C# and Rust, with one command each to set up, check, test and build (#9).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.

@@ -17,7 +17,11 @@ test("releases twice and keeps notes and links correct", () => {
   assert.equal(notes(first, "0.1.0"), "### Added\n\n- Sliders (#4)");
   assert.match(first, /\[0\.1\.0\]: .*\/releases\/tag\/v0\.1\.0/);
 
-  const second = release(first.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- Crash (#9)\n"), "0.2.0", "2027-02-28");
+  const second = release(
+    first.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- Crash (#9)\n"),
+    "0.2.0",
+    "2027-02-28",
+  );
   assert.deepEqual(check(second), []);
   assert.equal(notes(second, "0.2.0"), "### Fixed\n\n- Crash (#9)");
   assert.equal(notes(second, "0.1.0"), "### Added\n\n- Sliders (#4)");
@@ -36,5 +40,8 @@ test("refuses bad releases", () => {
 test("reports common mistakes", () => {
   assert.match(check(base.replace("### Added", "### New")).join(), /unknown heading/);
   assert.match(check(`${base}\n## 0.1.0\n`).join(), /write versions as/);
-  assert.match(check(`${base}\n## [0.1.0] - 2027-01-01\n- a\n## [0.2.0] - 2027-01-02\n- b\n`).join(), /newest to oldest/);
+  assert.match(
+    check(`${base}\n## [0.1.0] - 2027-01-01\n- a\n## [0.2.0] - 2027-01-02\n- b\n`).join(),
+    /newest to oldest/,
+  );
 });

@@ -1,4 +1,4 @@
-<!-- The title becomes the commit message. Start it with a verb: "Add minimum wall check". -->
+<!-- The title can become the commit message. Start it with a verb: "Add minimum wall check". -->
 
 ## What changed and why
 

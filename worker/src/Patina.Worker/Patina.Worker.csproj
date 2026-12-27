@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>patina-worker</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Exact version. See decision 10 in docs/decisions.md. -->
+    <PackageReference Include="PicoGK" Version="[2.4.1]" />
+  </ItemGroup>
+</Project>
