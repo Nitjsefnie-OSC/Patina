@@ -27,6 +27,9 @@ Use only the headings you need, in this order:
 - Contribution guide, issue forms, and guides for coding agents.
 - Proposed plan for simulation-driven design, and a clear split between what works today and what is planned.
 - Project structure for TypeScript, C# and Rust, with one command each to set up, check, test and build (#9).
+- Messages between the core and the geometry worker, defined once and shared by TypeScript and C#. Mismatched versions are refused with a clear error (#11).
 - Every pull request is built and tested on macOS ARM64, Windows x64 and Linux x64, and reports the PicoGK version and a measured volume for each (#10).
+- Starter material list for AlSi10Mg, 316L, Ti-6Al-4V, PLA, PETG and PA12. Every value has a source and a condition, values without a trustworthy source are left out, and you can add your own (#26).
+- Structural formulas for axial, bending, bearing and hoop stress, cantilever deflection, column buckling and lattice stiffness. Each has a source and a valid range, and is inconclusive outside it (#25).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.
 - `requirements.yaml` is read and validated, with the line and a suggested fix for each mistake, units converted in one place, and agent proposals kept apart until the user approves them (#19).

@@ -6,7 +6,7 @@ This file is for agents working **on** Patina. For the design agent **inside** P
 
 ## Current state
 
-**Foundations.** The build works in every language, but there are few features yet. `packages/core`, `packages/protocol`, `worker/` and `sandbox/` are skeletons that only report their versions. `packages/requirements` reads, validates and approves `requirements.yaml`. `apps/`, `packages/ui` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it. Documents mostly describe **planned** work: never describe a planned feature as working. When you finish one, update "What works today" in the README.
+**Foundations.** The build works in every language, but there are few features yet. `packages/protocol` defines the messages between the core and the worker, but nothing sends them yet. `packages/core`, `worker/src/Patina.Worker` and `sandbox/` are skeletons that only report their versions. `worker/src/Patina.Checks` has the material list and the structural formulas, and must not depend on PicoGK or `Patina.Worker`. `packages/requirements` reads, validates and approves `requirements.yaml`. `apps/`, `packages/ui` and `bench/` do not exist yet. Check that something exists before you refer to it, and update this file when you add it. Documents mostly describe **planned** work: never describe a planned feature as working. When you finish one, update "What works today" in the README.
 
 ## Read before you start
 
@@ -51,6 +51,7 @@ bun run check     # formatting, lint, types, changelog and links
 bun run test      # every test
 bun run build     # release builds
 bun run format    # fix formatting
+bun run generate  # rewrite the C# message types after changing packages/protocol
 ```
 
 You need Bun and Node 22 or later. On macOS you also need the Xcode command line tools, on Linux a C compiler, and on Windows the Visual Studio C++ build tools. `scripts/dev.ts` lists what each command runs.
