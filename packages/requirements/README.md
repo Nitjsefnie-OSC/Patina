@@ -7,7 +7,7 @@ There is no command or interface for this yet. The terminal app ([#39](https://g
 ## The file
 
 ```yaml
-material: AlSi10Mg                # a name from the material list, never its properties
+material: alsi10mg-lpbf-stress-relieved   # an id from the material list, never its properties
 loads:
   - name: shelf load
     region: load_face             # a region the model names
@@ -27,7 +27,7 @@ requirements:
 - A load has either `force: [x, y, z]` or `pressure: …`, and always a `unit`.
 - Every limit has a `unit`, except a safety factor, which is a plain number.
 - `source` is optional free text on loads, supports and requirements, saying where a value came from.
-- Regions and materials are names only. When the model's regions or the material list are passed in, unknown names are errors, with the closest real names suggested.
+- Regions and materials are names only. A material is referred to by its id in the [material list](../../worker/src/Patina.Checks/Materials/materials.yaml). When the model's regions or the material ids are passed in, unknown names are errors, with the closest real names suggested.
 
 ### Checks
 

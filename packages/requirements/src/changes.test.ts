@@ -9,7 +9,7 @@ import {
 } from "./changes.ts";
 import { formatErrors, parseRequirements, type Requirements } from "./parse.ts";
 
-const approved = `material: AlSi10Mg
+const approved = `material: alsi10mg-lpbf-as-built
 loads:
   - { name: shelf load, region: load_face, force: [0, 0, -500], unit: N }
 supports:
@@ -50,7 +50,7 @@ requirements:
 supports: [{ region: bolt_holes, fixed: [z, y, x] }]
 loads:
   - { name: shelf load, region: load_face, force: [0, 0, -500], unit: N }
-material: AlSi10Mg
+material: alsi10mg-lpbf-as-built
 `;
     expect(diff(reordered)).toEqual([]);
   });
@@ -123,10 +123,10 @@ material: AlSi10Mg
       approved
         .replace("[0, 0, -500], unit: N", "[0, 0, -0.4], unit: kN")
         .replace("fixed: all", "fixed: [z]")
-        .replace("AlSi10Mg", "Ti-6Al-4V"),
+        .replace("alsi10mg-lpbf-as-built", "ti-6al-4v-lpbf-as-built"),
     );
     expect(changes.map((change) => change.description)).toEqual([
-      "Material changed from AlSi10Mg to Ti-6Al-4V",
+      "Material changed from alsi10mg-lpbf-as-built to ti-6al-4v-lpbf-as-built",
       'Load "shelf load": force changed from [0, 0, -500] N to [0, 0, -0.4] kN',
       'Support on "bolt_holes": changed from fixed in all directions to fixed in z',
     ]);

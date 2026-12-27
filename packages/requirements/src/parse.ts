@@ -72,7 +72,7 @@ export interface Requirement extends Sourced {
 }
 
 export interface Requirements {
-  /** Name of the material the limits were set for. Properties live in the material list, never here. */
+  /** Id of the material the limits were set for, from the material list. Its properties live there, never here. */
   material?: string;
   loads: Load[];
   supports: Support[];
@@ -82,7 +82,7 @@ export interface Requirements {
 export interface ParseOptions {
   /** Region names the model defines. When given, any other region is an error. */
   regions?: Iterable<string>;
-  /** Material names Patina knows. When given, any other material is an error. */
+  /** Material ids from the material list (worker/src/Patina.Checks/Materials). When given, any other material is an error. */
   materials?: Iterable<string>;
 }
 
@@ -203,7 +203,7 @@ class Reader {
     if (isMap(node) || isSeq(node)) {
       const fix =
         what === "material"
-          ? "Refer to the material by name, such as AlSi10Mg. Its properties belong in the material list, with their sources."
+          ? "Refer to the material by its id in the material list, such as alsi10mg-lpbf-as-built. Its properties belong there, with their sources."
           : "Refer to the region by the name the model gives it, such as bolt_holes.";
       this.error(node, parent, path, `The ${what} must be a name, not a list of values.`, fix);
       return undefined;
@@ -232,7 +232,7 @@ class Reader {
         path,
         `There is no ${what} called "${value}".`,
         suggestion ||
-          `Use one of the names the ${what === "region" ? "model defines" : "material list has"}: ${listed}.`,
+          `Use one of the ${what === "region" ? "names the model defines" : "ids in the material list"}: ${listed}.`,
       );
       return undefined;
     }

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatErrors, parseRequirements, type Requirements, type RequirementsError } from "./parse.ts";
 
 const valid = `# The example from docs/architecture.md, with units written out.
-material: AlSi10Mg
+material: alsi10mg-lpbf-as-built
 loads:
   - name: shelf load
     region: load_face
@@ -49,7 +49,7 @@ requirements:
 describe("a valid file", () => {
   test("reads every section and converts to working units", () => {
     const value = parsed(valid);
-    expect(value.material).toBe("AlSi10Mg");
+    expect(value.material).toBe("alsi10mg-lpbf-as-built");
     expect(value.loads).toEqual([
       {
         name: "shelf load",
@@ -106,7 +106,10 @@ requirements:
   });
 
   test("known regions and materials are accepted", () => {
-    const result = parseRequirements(valid, { regions: ["load_face", "bolt_holes"], materials: ["AlSi10Mg"] });
+    const result = parseRequirements(valid, {
+      regions: ["load_face", "bolt_holes"],
+      materials: ["alsi10mg-lpbf-as-built"],
+    });
     expect(result.ok).toBe(true);
   });
 });
@@ -350,9 +353,9 @@ describe("materials and regions are names only", () => {
   });
 
   test("an unknown material, when the material list is known", () => {
-    const error = only(valid, { materials: ["316L", "Ti-6Al-4V"] });
-    expect(error.problem).toBe('There is no material called "AlSi10Mg".');
-    expect(error.fix).toBe("Use one of the names the material list has: 316L, Ti-6Al-4V.");
+    const error = only(valid, { materials: ["316l-lpbf-as-built", "pla-fdm"] });
+    expect(error.problem).toBe('There is no material called "alsi10mg-lpbf-as-built".');
+    expect(error.fix).toBe("Use one of the ids in the material list: 316l-lpbf-as-built, pla-fdm.");
   });
 });
 
@@ -371,5 +374,24 @@ describe("several mistakes", () => {
     expect(formatErrors(found, "bracket/requirements.yaml")).toBe(
       'bracket/requirements.yaml:2:14: There is no check called "mas". Did you mean "mass"?',
     );
+  });
+});
+
+describe("the material list", () => {
+  test("its ids are accepted as materials, and a short name suggests them", async () => {
+    const { parse } = await import("yaml");
+    const file = await Bun.file(`${import.meta.dir}/../../../worker/src/Patina.Checks/Materials/materials.yaml`).text();
+    const ids = (parse(file) as { materials: { id: string }[] }).materials.map((material) => material.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) {
+      const result = parseRequirements(`material: ${id}\nrequirements:\n  - { check: mass, max: 1, unit: kg }\n`, {
+        materials: ids,
+      });
+      expect(result.ok, id).toBe(true);
+    }
+    const error = only("material: AlSi10Mg\nrequirements:\n  - { check: mass, max: 1, unit: kg }\n", {
+      materials: ids,
+    });
+    expect(error.fix).toBe('Did you mean "alsi10mg-lpbf-as-built" or "alsi10mg-lpbf-stress-relieved"?');
   });
 });
