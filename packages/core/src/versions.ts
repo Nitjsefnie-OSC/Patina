@@ -1,0 +1,538 @@
+// Saves every version of a design, and reads, restores, compares and rebuilds them. See "Versions" in
+// docs/architecture.md for the folder layout.
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, existsSync } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Bounds, type BuildParams, type BuildResult, type InitializeResult, Parameter } from "@patina/protocol";
+import { z } from "zod";
+import { readLimits } from "./project.ts";
+import { PatinaError } from "./worker.ts";
+
+/** Runs one build. Passed in, so that this file doesn't depend on how a build is started or shown. */
+export type RunBuild = (params: BuildParams) => Promise<{ result: BuildResult; versions: InitializeResult }>;
+
+export type Parameters = Record<string, number>;
+
+const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** Only a plain file name. A project may come from someone else, and restoring writes to this path. */
+const ModelFile = z.string().regex(/^[^/\\:]+\.cs$/i, "it must be a plain file name that ends in .cs");
+
+/** results.json. It never says that a version passed: `checks` stays empty until there are checks to run. */
+const Results = z.object({
+  format: z.literal(1),
+  createdAt: z.iso.datetime(),
+  note: z.string(),
+  modelFile: ModelFile,
+  voxelSizeMm: z.number().positive(),
+  picogkVersion: z.string(),
+  workerVersion: z.string(),
+  dotnetVersion: z.string(),
+  platform: z.string(),
+  inputHash: Sha256,
+  parameters: z.array(Parameter),
+  volumeMm3: z.number(),
+  bounds: Bounds,
+  /** Of the STL. The same inputs give exactly the same surface, so this shows whether a rebuild matches. */
+  surfaceSha256: Sha256,
+  /** Of part.vdb, without the random identifier inside it. */
+  voxelsSha256: Sha256,
+  checks: z.array(z.unknown()),
+  /** Of everything above, so that an edited measurement is noticed. */
+  resultsHash: Sha256,
+});
+export type Results = z.infer<typeof Results>;
+
+export type SavedVersion = {
+  number: number;
+  folder: string;
+  results: Results;
+  model: Buffer;
+  parameters: Parameters;
+  /** requirements.yaml as it was, or undefined if the project had none. */
+  requirements: Buffer | undefined;
+  hasVoxels: boolean;
+};
+
+/** What came out differently, which should be nothing, and whether missing or damaged voxels were replaced. */
+export type Rebuilt = { differences: string[]; voxelsReplaced: boolean };
+
+export type UnreadableVersion = { number: number; problem: string };
+
+const Values = z.record(z.string(), z.number());
+
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const same = (a: Buffer | undefined, b: Buffer | undefined) => (a && b ? a.equals(b) : a === b);
+const failed = (message: string) => new PatinaError({ message });
+
+/** Hashes a file, treating the bytes from `skip[0]` up to `skip[1]` as zeros. */
+async function sha256OfFile(path: string, skip: [number, number] = [0, 0]): Promise<string> {
+  const hash = createHash("sha256");
+  let position = 0;
+  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+    const [from, to] = skip.map((it) => Math.min(Math.max(it - position, 0), chunk.length)) as [number, number];
+    position += chunk.length;
+    hash.update(chunk.fill(0, from, to));
+  }
+  return hash.digest("hex");
+}
+
+/** An OpenVDB file has a new random identifier each time it is written, in the 36 characters after its 21-byte header. */
+const hashOfVoxels = (path: string) => sha256OfFile(path, [21, 57]);
+
+/** The fields are always in the order of the schema, so the same results give the same hash. */
+const hashResults = ({ resultsHash: _, ...rest }: Results) => sha256(JSON.stringify(rest));
+
+/** Windows refuses for a moment while a virus scanner reads new files. */
+const remove = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+
+/** Renames, and tries again while Windows refuses because a virus scanner is reading a new file. */
+async function move(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (attempt === 10 || !["EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+      await Bun.sleep(50);
+    }
+  }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** For a step after the real work is done, where a failure must not make the work look failed. */
+const warn = (what: string) => (error: unknown) => console.error(`${what} ${messageOf(error)}`);
+
+/** A project may come from someone else. A link in it could make us write to, or delete from, another folder. */
+async function refuseLink(path: string) {
+  const isLink = await lstat(path).then(
+    (it) => it.isSymbolicLink(),
+    () => false,
+  );
+  if (isLink) throw failed(`${path} is a link to somewhere else. Replace it with the real file or folder.`);
+}
+
+async function readIfPresent(path: string): Promise<Buffer | undefined> {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Everything that decides a result. Two versions with the same hash were made from the same things. */
+function hashInputs(
+  inputs: Pick<Results, "modelFile" | "voxelSizeMm" | "picogkVersion" | "workerVersion"> &
+    Pick<SavedVersion, "model" | "parameters" | "requirements">,
+): string {
+  const parameters = Object.entries(inputs.parameters).sort(([a], [b]) => (a < b ? -1 : 1));
+  return sha256(
+    JSON.stringify([
+      1,
+      inputs.modelFile,
+      sha256(inputs.model),
+      inputs.requirements ? sha256(inputs.requirements) : null,
+      parameters,
+      inputs.voxelSizeMm,
+      inputs.picogkVersion,
+      inputs.workerVersion,
+    ]),
+  );
+}
+
+function parseJson<T>(schema: z.ZodType<T>, data: Buffer, path: string): T {
+  let content: unknown;
+  try {
+    content = JSON.parse(data.toString("utf8"));
+  } catch {
+    throw failed(`${path} is not valid JSON. Correct it and try again.`);
+  }
+  const parsed = schema.safeParse(content);
+  if (parsed.success) return parsed.data;
+  const [issue] = parsed.error.issues;
+  throw failed(`${path} has a mistake at ${issue?.path.join(".") || "the top"}: ${issue?.message}`);
+}
+
+export class ProjectVersions {
+  readonly #versions: string;
+
+  constructor(readonly folder: string) {
+    this.#versions = join(folder, "versions");
+  }
+
+  /** Where version 5 is kept: versions/0005. */
+  pathOf(number: number): string {
+    return join(this.#versions, String(number).padStart(4, "0"));
+  }
+
+  /** The model being worked on. */
+  async currentModel(): Promise<{ file: string; path: string; text: Buffer }> {
+    const folder = join(this.folder, "model");
+    const files = await this.#modelFiles();
+    const [file] = files;
+    if (!file) throw failed(`There is no model in ${folder}. Put one C# file there, or choose another project folder.`);
+    if (files.length > 1) throw failed(`${folder} has ${files.length} C# files (${files.join(", ")}). Keep only one.`);
+    if (!ModelFile.safeParse(file).success)
+      throw failed(`The model can't be called "${file}". Rename it to something like Bracket.cs.`);
+    const path = join(folder, file);
+    return { file, path, text: await readFile(path) };
+  }
+
+  /** Parameter values that differ from the model's defaults, from params.json. */
+  async currentParameters(): Promise<Parameters> {
+    const path = join(this.folder, "params.json");
+    const data = await readIfPresent(path);
+    return data ? parseJson(Values, data, path) : {};
+  }
+
+  /** Builds the current model and keeps everything needed to get the same part again. */
+  async save(
+    options: { voxelSizeMm: number; parameters?: Parameters; note?: string; signal?: AbortSignal },
+    build: RunBuild,
+  ): Promise<SavedVersion> {
+    await this.#refuseLinks();
+    const model = await this.currentModel();
+    const chosen = { ...(await this.currentParameters()), ...options.parameters };
+    const requirements = await readIfPresent(join(this.folder, "requirements.yaml"));
+
+    if (!existsSync(this.#versions)) await this.#prepareForGit();
+    const saving = join(this.#versions, `.saving-${randomUUID()}`);
+    try {
+      const number = await this.#buildCopy(model, chosen, options.voxelSizeMm, build, async ({ result, versions }) => {
+        const parameters = Object.fromEntries(result.parameters.map((it) => [it.name, it.value]));
+        const inputs = {
+          modelFile: model.file,
+          voxelSizeMm: options.voxelSizeMm,
+          picogkVersion: versions.picogkVersion,
+          workerVersion: versions.workerVersion,
+        };
+        const results: Results = Results.parse({
+          format: 1,
+          createdAt: new Date().toISOString(),
+          note: options.note ?? "",
+          ...inputs,
+          dotnetVersion: versions.dotnetVersion,
+          platform: `${process.platform}-${process.arch}`,
+          inputHash: hashInputs({ ...inputs, model: model.text, parameters, requirements }),
+          parameters: result.parameters,
+          volumeMm3: result.volumeMm3,
+          bounds: result.bounds,
+          surfaceSha256: await sha256OfFile(result.stlPath),
+          voxelsSha256: await hashOfVoxels(result.vdbPath),
+          checks: [],
+          resultsHash: sha256(""), // Replaced below.
+        });
+        // The model and its inputs are written from memory, so that nothing the model did can change what is kept.
+        await mkdir(join(saving, "model"), { recursive: true });
+        await writeFile(join(saving, "model", model.file), model.text);
+        await writeFile(join(saving, "params.json"), json(parameters));
+        if (requirements) await writeFile(join(saving, "requirements.yaml"), requirements);
+        await copyFile(result.vdbPath, join(saving, "part.vdb"));
+        await writeFile(join(saving, "results.json"), json({ ...results, resultsHash: hashResults(results) }));
+        // Read again, because the file may have been edited during the build.
+        const current = { ...(await this.currentParameters()), ...options.parameters };
+        if (options.signal?.aborted) throw failed("The save was cancelled.");
+        const published = await this.#publish(saving);
+        // Keeps the project in step with what was just saved.
+        if (options.parameters && Object.keys(options.parameters).length)
+          await this.#writeParameters(current, result.parameters).catch(
+            warn(`Version ${published} was saved, but params.json could not be updated.`),
+          );
+        return published;
+      });
+      return await this.read(number);
+    } finally {
+      await remove(saving);
+    }
+  }
+
+  /** Every version, oldest first. One damaged version doesn't hide the rest. */
+  async list(): Promise<(SavedVersion | UnreadableVersion)[]> {
+    const found: (SavedVersion | UnreadableVersion)[] = [];
+    for (const number of await this.#numbers()) {
+      try {
+        found.push(await this.read(number));
+      } catch (error) {
+        found.push({ number, problem: messageOf(error) });
+      }
+    }
+    return found;
+  }
+
+  /** Reads a version, and refuses one whose files were changed after it was saved. */
+  async read(number: number): Promise<SavedVersion> {
+    const folder = this.pathOf(number);
+    await refuseLink(folder);
+    if (!existsSync(folder)) throw failed(`There is no version ${number}. List the versions to see which exist.`);
+    const need = async (name: string) => {
+      const data = await readIfPresent(join(folder, name));
+      if (!data) throw failed(`Version ${number} is incomplete: ${name} is missing. Restore it from Git or a backup.`);
+      return data;
+    };
+    const results = parseJson(Results, await need("results.json"), join(folder, "results.json"));
+    const model = await need(join("model", results.modelFile));
+    const parameters = parseJson(Values, await need("params.json"), join(folder, "params.json"));
+    const requirements = await readIfPresent(join(folder, "requirements.yaml"));
+    if (
+      hashInputs({ ...results, model, parameters, requirements }) !== results.inputHash ||
+      hashResults(results) !== results.resultsHash
+    ) {
+      throw failed(
+        `Version ${number} was changed after it was saved, so its results can't be trusted. ` +
+          "Restore its folder from Git or a backup.",
+      );
+    }
+    return {
+      number,
+      folder,
+      results,
+      model,
+      parameters,
+      requirements,
+      hasVoxels: existsSync(join(folder, "part.vdb")),
+    };
+  }
+
+  /**
+   * Makes a version's model and parameters current again. It never changes requirements.yaml, because only the user can
+   * change a requirement. `requirementsDiffer` says when the version was made for different ones.
+   */
+  async restore(number: number, options: { discardChanges?: boolean } = {}): Promise<{ requirementsDiffer: boolean }> {
+    await this.#refuseLinks();
+    const version = await this.read(number);
+    if (!options.discardChanges && !(await this.#isSaved())) {
+      throw failed(
+        "The current model or its parameters have changes that are not in any version. Save them first, or discard them.",
+      );
+    }
+    const folder = join(this.folder, "model");
+    const parametersFile = join(this.folder, "params.json");
+    const oldParameters = await readIfPresent(parametersFile);
+    await mkdir(folder, { recursive: true });
+    const target = join(folder, version.results.modelFile);
+    const id = randomUUID();
+    const fresh = join(folder, `${id}.new`);
+    const aside: { path: string; keptAs: string }[] = [];
+    let placed = false;
+    try {
+      await writeFile(fresh, version.model);
+      // Moved aside instead of deleted, so that they can be put back if a later step fails.
+      for (const file of await this.#modelFiles()) {
+        const path = join(folder, file);
+        const keptAs = join(folder, `${id}-${aside.length}.old`);
+        await move(path, keptAs);
+        aside.push({ path, keptAs });
+      }
+      await move(fresh, target);
+      placed = true;
+      await this.#writeParameters(version.parameters, version.results.parameters);
+    } catch (error) {
+      await remove(fresh);
+      if (placed) await remove(target);
+      for (const { path, keptAs } of aside) await move(keptAs, path);
+      if (oldParameters) await writeFile(parametersFile, oldParameters);
+      else await remove(parametersFile);
+      throw error;
+    }
+    for (const { keptAs } of aside)
+      await remove(keptAs).catch(warn(`The version was restored, but ${keptAs} is left over.`));
+    const requirements = await readIfPresent(join(this.folder, "requirements.yaml"));
+    return { requirementsDiffer: !same(requirements, version.requirements) };
+  }
+
+  /**
+   * Builds a version again and compares it with what was saved. A version cloned from Git has no voxels, so an exact
+   * rebuild also puts back voxels that are missing or damaged.
+   */
+  async rebuild(number: number, build: RunBuild): Promise<Rebuilt> {
+    await this.#refuseLinks();
+    const version = await this.read(number);
+    const saved = version.results;
+    const model = { file: saved.modelFile, text: version.model };
+    return this.#buildCopy(model, version.parameters, saved.voxelSizeMm, build, async ({ result, versions }) => {
+      const differences: string[] = [];
+      if ((await sha256OfFile(result.stlPath)) !== saved.surfaceSha256) differences.push("The surface is different.");
+      if ((await hashOfVoxels(result.vdbPath)) !== saved.voxelsSha256) differences.push("The voxels are different.");
+      if (result.volumeMm3 !== saved.volumeMm3)
+        differences.push(`The volume is ${result.volumeMm3} mm³ instead of ${saved.volumeMm3} mm³.`);
+      if (differences.length) {
+        for (const [name, now, before] of [
+          ["PicoGK", versions.picogkVersion, saved.picogkVersion],
+          ["The worker", versions.workerVersion, saved.workerVersion],
+          [".NET", versions.dotnetVersion, saved.dotnetVersion],
+          ["The platform", `${process.platform}-${process.arch}`, saved.platform],
+        ])
+          if (now !== before) differences.push(`${name} is ${now}. The version was saved with ${before}.`);
+        return { differences, voxelsReplaced: false };
+      }
+      const voxels = join(version.folder, "part.vdb");
+      if (existsSync(voxels) && (await hashOfVoxels(voxels)) === saved.voxelsSha256)
+        return { differences, voxelsReplaced: false };
+      // Copied under another name first, so that an interrupted copy is never mistaken for the real file.
+      const copy = join(this.#versions, `.saving-${randomUUID()}`);
+      try {
+        await copyFile(result.vdbPath, copy);
+        await move(copy, voxels);
+      } finally {
+        await remove(copy);
+      }
+      return { differences, voxelsReplaced: true };
+    });
+  }
+
+  /** Everything in the project that Patina writes to. */
+  async #refuseLinks() {
+    for (const name of ["model", "versions", "params.json", ".gitignore", ".gitattributes"])
+      await refuseLink(join(this.folder, name));
+  }
+
+  async #modelFiles(): Promise<string[]> {
+    try {
+      const entries = await readdir(join(this.folder, "model"), { withFileTypes: true });
+      return entries.filter((it) => it.isFile() && /\.cs$/i.test(it.name)).map((it) => it.name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  async #numbers(): Promise<number[]> {
+    if (!existsSync(this.#versions)) return [];
+    const names = await readdir(this.#versions);
+    return names
+      .filter((name) => /^\d{4,}$/.test(name))
+      .map(Number)
+      .sort((a, b) => a - b);
+  }
+
+  /**
+   * Builds a copy, so that editing the model during a build can't make the saved code and part disagree. It is built in
+   * the system's temporary folder, because PicoGK can't write to every path on Windows. `use` must take what it needs
+   * before the folder is deleted.
+   */
+  async #buildCopy<T>(
+    model: { file: string; text: Buffer },
+    parameters: Parameters,
+    voxelSizeMm: number,
+    build: RunBuild,
+    use: (built: Awaited<ReturnType<RunBuild>>) => Promise<T>,
+  ): Promise<T> {
+    // Read from the project, because its patina.yaml can't be found from the temporary folder.
+    const limits = readLimits(join(this.folder, "model", model.file));
+    const folder = await mkdtemp(join(tmpdir(), "patina-"));
+    try {
+      const modelPath = join(folder, model.file);
+      await writeFile(modelPath, model.text);
+      return await use(await build({ modelPath, outputFolder: folder, voxelSizeMm, parameters, limits }));
+    } finally {
+      // A locked temporary file must not turn a finished save into a failure.
+      await remove(folder).catch(warn(`Could not delete the temporary folder ${folder}.`));
+    }
+  }
+
+  /** Gives a finished folder the next number. If another save took it first, tries the one after. */
+  async #publish(saving: string): Promise<number> {
+    for (let attempt = 1; ; attempt++) {
+      const number = ((await this.#numbers()).at(-1) ?? 0) + 1;
+      try {
+        await rename(saving, this.pathOf(number));
+        return number;
+      } catch (error) {
+        // Windows also refuses for a moment while a virus scanner reads the new files.
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (attempt === 20 || !["EEXIST", "ENOTEMPTY", "EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+        await Bun.sleep(50);
+      }
+    }
+  }
+
+  /** Whether the current model and parameters match a version, or there is no model to lose. */
+  async #isSaved(): Promise<boolean> {
+    const chosen = await this.currentParameters();
+    if (!(await this.#modelFiles()).length) return !Object.keys(chosen).length;
+    const model = await this.currentModel();
+    return (await this.list()).some((version) => {
+      if ("problem" in version || version.results.modelFile !== model.file || !version.model.equals(model.text))
+        return false;
+      const values: Parameters = {
+        ...Object.fromEntries(version.results.parameters.map((it) => [it.name, it.default])),
+        ...chosen,
+      };
+      return Bun.deepEquals(values, version.parameters);
+    });
+  }
+
+  /** Leaves out defaults, so that a later change to a default in the model still takes effect. */
+  async #writeParameters(values: Parameters, definitions: Parameter[]) {
+    const path = join(this.folder, "params.json");
+    const defaults = new Map(definitions.map((it) => [it.name, it.default]));
+    const changed = Object.entries(values).filter(([name, value]) => value !== defaults.get(name));
+    if (changed.length) await writeFile(path, json(Object.fromEntries(changed)));
+    else await rm(path, { force: true });
+  }
+
+  /** Only done for the first version, so that later edits to these files are respected. */
+  async #prepareForGit() {
+    await this.#addLines(".gitignore", [
+      "# Patina: chat history, unfinished saves, and voxels, which can be rebuilt exactly",
+      ".patina/",
+      "versions/.saving-*",
+      "versions/*/part.vdb",
+    ]);
+    await this.#addLines(".gitattributes", [
+      "# Patina: keep files exactly as they were saved, including line endings",
+      "model/** -text",
+      "requirements.yaml -text",
+      "versions/** -text",
+    ]);
+    // Last, because this folder existing means that the rest is done.
+    await mkdir(this.#versions, { recursive: true });
+  }
+
+  async #addLines(name: string, lines: string[]) {
+    const path = join(this.folder, name);
+    const text = (await readIfPresent(path))?.toString("utf8") ?? "";
+    const existing = new Set(text.split(/\r?\n/));
+    const missing = lines.filter((line) => !existing.has(line));
+    const start = text && !text.endsWith("\n") ? `${text}\n` : text;
+    if (missing.length) await writeFile(path, `${start}${missing.join("\n")}\n`);
+  }
+}
+
+export type Comparison = {
+  modelChanged: boolean;
+  requirementsChanged: boolean;
+  /** Undefined where one of the versions doesn't have the parameter. */
+  parameters: { name: string; from: number | undefined; to: number | undefined }[];
+  volumeMm3: { from: number; to: number };
+  sizeMm: { from: number[]; to: number[] };
+  /** Why the measured numbers can't be compared fairly. Empty when they can. */
+  notComparable: string[];
+};
+
+const sizeOf = ({ min, max }: Bounds) => [max.x - min.x, max.y - min.y, max.z - min.z];
+
+export function compareVersions(from: SavedVersion, to: SavedVersion): Comparison {
+  const [a, b] = [from.results, to.results];
+  const names = [...new Set([...Object.keys(from.parameters), ...Object.keys(to.parameters)])];
+  const settings: [string, string | number, string | number][] = [
+    ["Voxel size in mm", a.voxelSizeMm, b.voxelSizeMm],
+    ["PicoGK", a.picogkVersion, b.picogkVersion],
+    ["Worker", a.workerVersion, b.workerVersion],
+  ];
+  return {
+    modelChanged: !same(from.model, to.model),
+    requirementsChanged: !same(from.requirements, to.requirements),
+    parameters: names
+      .map((name) => ({ name, from: from.parameters[name], to: to.parameters[name] }))
+      .filter((it) => it.from !== it.to),
+    volumeMm3: { from: a.volumeMm3, to: b.volumeMm3 },
+    sizeMm: { from: sizeOf(a.bounds), to: sizeOf(b.bounds) },
+    notComparable: settings.filter(([, x, y]) => x !== y).map(([name, x, y]) => `${name}: ${x} and ${y}`),
+  };
+}

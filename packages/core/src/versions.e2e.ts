@@ -1,0 +1,96 @@
+// Saves and rebuilds with the real worker, so it needs "bun run build" first. See "test" in scripts/dev.ts.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "../../..");
+let temporary: string;
+let folder: string;
+beforeAll(async () => {
+  temporary = await mkdtemp(join(tmpdir(), "patina-e2e-"));
+  // PicoGK can't write to a path like this on Windows, and a build adds about 100 characters to it.
+  folder = join(temporary, "проект-部品".padEnd(Math.max(180 - temporary.length, 20), "-"));
+  await cp(join(root, "examples/bracket/model"), join(folder, "model"), { recursive: true });
+});
+afterAll(() => rm(temporary, { recursive: true, force: true }));
+
+async function patina(...args: string[]) {
+  const command = Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), ...args], {
+    cwd: folder,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [output, errors, code] = await Promise.all([
+    new Response(command.stdout).text(),
+    new Response(command.stderr).text(),
+    command.exited,
+  ]);
+  return { output, errors, code };
+}
+
+// Other systems have no sandbox yet, so nothing may run there.
+const onMac = test.if(process.platform === "darwin");
+
+test.skipIf(process.platform === "darwin")("saves nothing without a sandbox", async () => {
+  const { errors, code } = await patina("save", "--voxel", "1");
+
+  expect(code).toBe(1);
+  expect(errors).toContain("nothing was run");
+  expect((await patina("versions")).output).toContain("no versions yet");
+});
+
+onMac(
+  "saves two versions, goes back to the first and rebuilds it exactly",
+  async () => {
+    const model = await Bun.file(join(folder, "model/Bracket.cs")).text();
+    expect((await patina("save", "--voxel", "1", "--note", "first")).code).toBe(0);
+    await Bun.write(join(folder, "model/Bracket.cs"), model.replace("60, 40, Plate", "50, 40, Plate"));
+    expect((await patina("save", "--voxel", "1", "--param", "Plate=6")).code).toBe(0);
+
+    const { output } = await patina("compare", "1", "2");
+    expect(output).toContain("Model         changed");
+    expect(output).toContain("Plate: 5 → 6");
+    expect(output).toContain("60.0 × 40.0 × 60.0 mm → 50.0 × 40.0 × 60.0 mm");
+
+    expect((await patina("restore", "1")).code).toBe(0);
+    expect(await Bun.file(join(folder, "model/Bracket.cs")).text()).toBe(model);
+    await rm(join(folder, "versions/0001/part.vdb"));
+    const rebuilt = await patina("rebuild", "1");
+    expect(rebuilt.code).toBe(0);
+    expect(rebuilt.output).toContain("is identical");
+    expect(rebuilt.output).toContain("have been replaced");
+    expect((await patina("rebuild", "1")).output).toBe("Version 1 was rebuilt, and is identical.\n");
+    expect(await Bun.file(join(folder, "versions/0001/part.vdb")).exists()).toBe(true);
+  },
+  90_000,
+);
+
+onMac(
+  "patina build uses the project's params.json, and --param wins",
+  async () => {
+    await Bun.write(join(folder, "params.json"), '{ "Plate": 6, "Cell": 12 }');
+
+    const { output, errors, code } = await patina("build", "model/Bracket.cs", "--voxel", "1", "--param", "Plate=8");
+
+    expect(errors).toContain("Using params.json from the project: Plate=8 Cell=12");
+    expect(output).toContain("Volume");
+    expect(code).toBe(0);
+    await rm(join(folder, "params.json"));
+  },
+  60_000,
+);
+
+onMac(
+  "a model that doesn't compile is not saved, and the error names the real file",
+  async () => {
+    await Bun.write(join(folder, "model/Bracket.cs"), "public class Bracket : IDesign { }");
+
+    const { errors, code } = await patina("save");
+
+    expect(code).toBe(1);
+    expect(errors).toMatch(/model[\\/]Bracket\.cs:1:\d+: CS0535/);
+    expect((await patina("versions")).output.trim().split("\n")).toHaveLength(2);
+  },
+  60_000,
+);

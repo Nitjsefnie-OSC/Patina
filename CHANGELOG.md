@@ -36,6 +36,7 @@ Use only the headings you need, in this order:
 - `patina build <model.cs>` writes an STL and prints the volume, size and time. Set the voxel size with `--voxel`, parameters with `--param` and the file with `--out` (#17).
 - Builds stop after 2 minutes or 4 GB of memory, together with everything they started. Change either limit under `limits` in `patina.yaml` (#13).
 - Models declare their largest size with `[MaxSize(x, y, z)]`. Patina uses it to refuse a voxel size that could not fit in memory, and suggests one that does (#13).
+- `patina save` keeps a version with its model, parameters, requirements, measurements and voxels. `patina versions`, `compare`, `restore` and `rebuild` list versions, show what changed, go back to one, and check that it still builds exactly the same (#27).
 - On macOS, models run in a sandbox with no network, no access to your files and no other programs. They can write only to their own build folder. Patina refuses to build if the sandbox can't start, which for now includes Linux and Windows (#14).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.
 - `requirements.yaml` is read and validated, with the line and a suggested fix for each mistake, units converted in one place, and agent proposals kept apart until the user approves them (#19).
