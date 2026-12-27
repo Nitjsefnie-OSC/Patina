@@ -293,6 +293,11 @@ export interface CompilerHelp {
   suggestions: string[];
   /** For a wrong call: the member's real signatures. */
   signatures: string[];
+  /**
+   * True when the error doesn't name a PicoGK type, so the suggestions are only a likely intention. This happens when
+   * a name like Union matches a LINQ method instead of failing outright.
+   */
+  guess?: boolean;
 }
 
 /**
@@ -339,6 +344,13 @@ export function explainCompilerError(message: string, code?: string): CompilerHe
             )
           : [],
       );
+    }
+    // The type arguments for method 'ParallelEnumerable.Union<TSource>(…)' cannot be inferred from the usage.
+    // A made-up PicoGK name such as Union can land on a LINQ method of the same name, and fail like this instead.
+    case "CS0411": {
+      const [, name = ""] = /^The type arguments for method '(?:[\w.]+\.)?(\w+)</.exec(text) ?? [];
+      const suggestions = [...new Set(synonymsFor(name))].slice(0, 3);
+      return suggestions.length > 0 ? { code: id, name, suggestions, signatures: [], guess: true } : undefined;
     }
     default:
       return undefined;
