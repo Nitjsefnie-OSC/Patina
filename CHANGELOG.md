@@ -43,3 +43,7 @@ Use only the headings you need, in this order:
 - Ten bracket problems for the benchmark, from easy to hard, two of which can't be solved as stated. Every load, limit and material value has a source or a hand calculation (#41).
 - Searchable PicoGK reference for agents, generated from the installed package, with compiled examples and suggestions for method names that don't exist (#29).
 - `patina build` suggests real PicoGK names under a compile error about one that doesn't exist, and shows the real signatures when a method is called wrongly (#29).
+
+### Fixed
+
+- For contributors: the voxel file tests no longer fail at random on Windows with "being used by another process" (#105).
