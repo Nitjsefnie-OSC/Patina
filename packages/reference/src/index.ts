@@ -23,6 +23,8 @@ export interface TypeEntry {
   fullName: string;
   namespace: string;
   kind: string;
+  /** The base class, when it is also a PicoGK type. Its members are inherited. */
+  baseType?: string;
   signature: string;
   documented: boolean;
   summary?: string;
@@ -64,16 +66,35 @@ export function findType(name: string): TypeEntry | undefined {
   return typesByName.get(name) ?? reference.types.find((type) => type.fullName === name);
 }
 
-/** Every overload of a member, given as "Type.Member", such as "Voxels.BoolAdd". */
+/** A type followed by its base classes within PicoGK, nearest first. */
+export function typeAndBases(type: TypeEntry): TypeEntry[] {
+  const chain = [type];
+  let current = type;
+  while (current.baseType) {
+    const next = findType(current.baseType);
+    if (!next || chain.includes(next)) break;
+    chain.push(next);
+    current = next;
+  }
+  return chain;
+}
+
+/**
+ * Every overload of a member, given as "Type.Member", such as "Voxels.BoolAdd". Inherited members are found too,
+ * and are named by the type that declares them.
+ */
 export function findMember(name: string): Hit[] {
   const dot = name.lastIndexOf(".");
   if (dot < 0) return [];
   const type = findType(name.slice(0, dot));
   const member = name.slice(dot + 1);
   if (!type) return [];
-  return type.members
-    .filter((m) => m.name === member)
-    .map((m) => ({ type, member: m, name: `${type.name}.${m.name}`, score: 1 }));
+  for (const owner of typeAndBases(type)) {
+    const hits = owner.members.filter((m) => m.name === member);
+    if (hits.length > 0)
+      return hits.map((m) => ({ type: owner, member: m, name: `${owner.name}.${m.name}`, score: 1 }));
+  }
+  return [];
 }
 
 // PicoGK starts names with a short code for what they return: voxOffset returns Voxels, fVolume is a float.
@@ -215,8 +236,10 @@ function editDistance(a: string, b: string): number {
  */
 export function suggest(name: string, typeName?: string, limit = 3): string[] {
   const type = typeName ? findType(typeName) : undefined;
+  if (typeName && !type) return []; // A type PicoGK doesn't have: guessing across every type would mislead.
   const wanted = core(name);
-  const fromSynonyms = synonymsFor(name).filter((target) => !type || target.startsWith(`${type.name}.`));
+  const owners = type ? typeAndBases(type).map((owner) => `${owner.name}.`) : [];
+  const fromSynonyms = synonymsFor(name).filter((target) => !type || owners.some((owner) => target.startsWith(owner)));
   const candidates: { name: string; distance: number }[] = [];
   const consider = (owner: TypeEntry, penalty: number) => {
     for (const memberName of new Set(owner.members.map((member) => member.name))) {
@@ -224,13 +247,14 @@ export function suggest(name: string, typeName?: string, limit = 3): string[] {
       let distance = editDistance(wanted, candidate);
       if (candidate.includes(wanted) || wanted.includes(candidate))
         distance = Math.min(distance, Math.abs(candidate.length - wanted.length) / 2);
-      if (distance <= Math.max(2, Math.floor(wanted.length / 3))) {
+      if (distance <= allowedDistance(wanted)) {
         candidates.push({ name: `${owner.name}.${memberName}`, distance: distance + penalty });
       }
     }
   };
-  if (type) consider(type, 0);
-  else for (const owner of reference.types) consider(owner, 0);
+  if (type) {
+    for (const [depth, owner] of typeAndBases(type).entries()) consider(owner, depth * 0.5);
+  } else for (const owner of reference.types) consider(owner, 0);
   const ranked = candidates
     .sort((a, b) => a.distance - b.distance || a.name.length - b.name.length || a.name.localeCompare(b.name))
     .map((candidate) => candidate.name);
@@ -244,12 +268,17 @@ function synonymsFor(name: string): string[] {
   return keys.flatMap((key) => synonyms[key] ?? []);
 }
 
+/** How many edits still count as a likely typo. Short names get less room, so "Math" doesn't suggest "Mesh". */
+function allowedDistance(name: string): number {
+  return name.length <= 4 ? 1 : Math.max(2, Math.floor(name.length / 3));
+}
+
 /** The closest real type names for one that doesn't exist. */
 export function suggestType(name: string, limit = 3): string[] {
   const wanted = name.toLowerCase();
   return reference.types
     .map((type) => ({ name: type.name, distance: editDistance(wanted, type.name.toLowerCase()) }))
-    .filter((candidate) => candidate.distance <= Math.max(2, Math.floor(wanted.length / 3)))
+    .filter((candidate) => candidate.distance <= allowedDistance(wanted))
     .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
     .slice(0, limit)
     .map((candidate) => candidate.name);
@@ -268,46 +297,64 @@ export interface CompilerHelp {
 
 /**
  * Explains a C# compiler error about a PicoGK name, using the reference. Returns undefined for other errors.
- * The worker doesn't pass its errors through this yet: see #29.
+ *
+ * Takes either a whole line from `dotnet build`, such as "Program.cs(4,3): error CS1061: …", or the code and message
+ * separately, as the worker sends them in a Diagnostic. Nothing passes the worker's errors through this yet: see #29.
  */
-export function explainCompilerError(message: string): CompilerHelp | undefined {
-  // CS1061 (instance) and CS0117 (static): 'Voxels' does not contain a definition for 'Union'
-  const missing = /error (CS1061|CS0117): '([\w.]+)' does not contain a definition for '(\w+)'/.exec(message);
-  if (missing) {
-    const [, code = "", type = "", name = ""] = missing;
-    const known = findType(type);
-    if (!known) return undefined;
-    return { code, name, type: known.name, suggestions: suggest(name, known.name), signatures: [] };
+export function explainCompilerError(message: string, code?: string): CompilerHelp | undefined {
+  const prefixed = /error (CS\d{4}): (.*)$/s.exec(message);
+  const id = prefixed?.[1] ?? code ?? "";
+  const text = prefixed?.[2] ?? message;
+  switch (id) {
+    // 'Voxels' does not contain a definition for 'Union'
+    case "CS1061":
+    case "CS0117": {
+      const [, type = "", name = ""] = /^'([\w.]+)' does not contain a definition for '(\w+)'/.exec(text) ?? [];
+      const known = findType(type);
+      if (!known || !name) return undefined;
+      return { code: id, name, type: known.name, suggestions: suggest(name, known.name), signatures: [] };
+    }
+    // The type or namespace name 'Latice' could not be found
+    case "CS0246": {
+      const [, name = ""] = /^The type or namespace name '(\w+)' could not be found/.exec(text) ?? [];
+      const suggestions = name ? suggestType(name) : [];
+      return suggestions.length > 0 ? { code: id, name, suggestions, signatures: [] } : undefined;
+    }
+    // A real member called with the wrong arguments: show its real signatures.
+    case "CS7036": {
+      const [, type = "", name = ""] =
+        /^There is no argument given that corresponds to the required parameter '\w+' of '([\w.]+)\.(\w+)\(/.exec(
+          text,
+        ) ?? [];
+      return signaturesFor(id, type ? findMember(`${type}.${name}`) : []);
+    }
+    case "CS1501": {
+      const [, name = ""] = /^No overload for method '(\w+)' takes \d+ arguments/.exec(text) ?? [];
+      // The message doesn't name the type, so every PicoGK type with that method is listed.
+      return signaturesFor(
+        id,
+        name
+          ? reference.types.flatMap((t) =>
+              t.members.some((m) => m.name === name) ? findMember(`${t.name}.${name}`) : [],
+            )
+          : [],
+      );
+    }
+    default:
+      return undefined;
   }
-  // CS0246: The type or namespace name 'Latice' could not be found
-  const type = /error (CS0246): The type or namespace name '(\w+)' could not be found/.exec(message);
-  if (type) {
-    const [, code = "", name = ""] = type;
-    const suggestions = suggestType(name);
-    return suggestions.length > 0 ? { code, name, suggestions, signatures: [] } : undefined;
-  }
-  // CS7036 and CS1501: a real member called with the wrong arguments. Show its real signatures.
-  const call =
-    /error (CS7036): There is no argument given that corresponds to the required parameter '\w+' of '([\w.]+)\.(\w+)\(/.exec(
-      message,
-    ) ?? /error (CS1501): No overload for method '(\w+)' takes \d+ arguments/.exec(message);
-  if (call) {
-    const [, code = "", first = "", second] = call;
-    const hits =
-      second === undefined
-        ? reference.types.flatMap((t) => findMember(`${t.name}.${first}`))
-        : findMember(`${first}.${second}`);
-    if (hits.length === 0) return undefined;
-    const name = second ?? first;
-    return {
-      code,
-      name,
-      type: hits[0]?.type.name,
-      suggestions: [],
-      signatures: hits.map((hit) => `${hit.type.name}: ${hit.member?.signature}`),
-    };
-  }
-  return undefined;
+}
+
+function signaturesFor(code: string, hits: Hit[]): CompilerHelp | undefined {
+  const first = hits[0];
+  if (!first) return undefined;
+  return {
+    code,
+    name: first.member?.name ?? first.name,
+    type: first.type.name,
+    suggestions: [],
+    signatures: hits.map((hit) => `${hit.type.name}: ${hit.member?.signature}`),
+  };
 }
 
 /** Examples that use a member, given as Type.Member. */

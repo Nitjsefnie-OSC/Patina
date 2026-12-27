@@ -216,3 +216,40 @@ describe("formatting for an agent", () => {
     expect(examplesFor("Voxels.Union")).toEqual([]);
   });
 });
+
+describe("review follow-ups", () => {
+  test("compiler messages as the worker sends them, with the code separate", () => {
+    const help = explainCompilerError(
+      "'Voxels' does not contain a definition for 'Union' and no accessible extension method 'Union' accepting a first argument of type 'Voxels' could be found (are you missing a using directive or an assembly reference?)",
+      "CS1061",
+    );
+    expect(help?.suggestions[0]).toBe("Voxels.BoolAdd");
+    expect(
+      explainCompilerError("The type or namespace name 'Latice' could not be found", "CS0246")?.suggestions,
+    ).toEqual(["Lattice"]);
+    expect(explainCompilerError("'Voxels' does not contain a definition for 'Union'")).toBeUndefined();
+  });
+
+  test("an unknown type gives no guesses", () => {
+    expect(suggest("Foo", "Nope")).toEqual([]);
+  });
+
+  test("short names need a close match", () => {
+    expect(suggestType("Math")).toEqual([]);
+    expect(suggestType("Mesh")).toEqual(["Mesh"]);
+  });
+
+  test("inherited members are found through the base class", () => {
+    const derived = reference.types.find((type) => type.baseType && findType(type.baseType));
+    expect(derived).toBeDefined();
+    const base = findType(derived?.baseType ?? "") as NonNullable<ReturnType<typeof findType>>;
+    const inherited = base.members.find((member) => !derived?.members.some((own) => own.name === member.name));
+    expect(inherited).toBeDefined();
+    const hits = findMember(`${derived?.name}.${inherited?.name}`);
+    expect(hits[0]?.type.name).toBe(base.name);
+  });
+
+  test("abstract classes say so, so an agent doesn't try to create one", () => {
+    expect(reference.types.filter((type) => type.kind === "abstract class").length).toBeGreaterThan(0);
+  });
+});

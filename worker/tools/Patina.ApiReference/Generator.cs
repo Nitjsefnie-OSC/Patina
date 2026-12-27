@@ -92,11 +92,18 @@ public static partial class Generator
             type.FullName!.Replace('+', '.'),
             type.Namespace ?? "",
             Signatures.Kind(type),
+            BaseTypeName(type),
             Signatures.Of(type),
             doc is not null,
             doc?.Summary,
             members);
     }
+
+    /// <summary>The base class, when it is a public type in the same assembly, so lookups can find inherited members.</summary>
+    private static string? BaseTypeName(Type type) =>
+        type.BaseType is { } baseType && baseType.Assembly == type.Assembly && (baseType.IsPublic || baseType.IsNestedPublic)
+            ? Signatures.TypeName(baseType)
+            : null;
 
     private static bool IsShown(MemberInfo member, Type type) => member switch
     {

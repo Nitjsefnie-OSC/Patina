@@ -80,6 +80,7 @@ public static class Signatures
         : type.IsValueType ? "struct"
         : typeof(Delegate).IsAssignableFrom(type) ? "delegate"
         : type.IsAbstract && type.IsSealed ? "static class"
+        : type.IsAbstract ? "abstract class"
         : "class";
 
     public static string Kind(MemberInfo member) => member switch
@@ -202,7 +203,12 @@ public static class Signatures
         null => type is { IsValueType: true } && Nullable.GetUnderlyingType(type) is null ? "default" : "null",
         string text => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"",
         bool flag => flag ? "true" : "false",
+        float number when float.IsNaN(number) => "float.NaN",
+        float number when float.IsPositiveInfinity(number) => "float.PositiveInfinity",
+        float number when float.IsNegativeInfinity(number) => "float.NegativeInfinity",
         float number => number.ToString("R", CultureInfo.InvariantCulture) + "f",
+        double number when double.IsNaN(number) => "double.NaN",
+        double number when double.IsInfinity(number) => number > 0 ? "double.PositiveInfinity" : "double.NegativeInfinity",
         double number => number.ToString("R", CultureInfo.InvariantCulture),
         char character => $"'{character}'",
         _ when type is { IsEnum: true } => $"{TypeName(type)}.{Enum.GetName(type, value) ?? Convert.ToString(value, CultureInfo.InvariantCulture)}",

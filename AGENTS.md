@@ -76,7 +76,7 @@ Confirmed by running PicoGK 2.4.1 on Apple Silicon:
 
 Confirmed on Linux x64 with PicoGK 2.4.1:
 
-- `CalculateProperties` counts a sealed void as solid, although `bIsInside` is false inside it. A hollow sphere made with `voxShell` measures about the same as the full sphere until the void is opened. See `packages/reference/examples/ShellAndOffset.cs`.
+- `CalculateProperties` counts a sealed void as solid, although `bIsInside` is false inside it. A hollow sphere, made with `voxShell` or by subtracting a smaller sphere, measures about the same as the full sphere until the void is opened. See `packages/reference/examples/ShellAndOffset.cs`.
 
 Don't guess at PicoGK methods. Search `packages/reference` (`search` and `suggest`), which lists every public member, including the ones `PicoGK.xml` leaves out.
 

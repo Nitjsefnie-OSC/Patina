@@ -2494,8 +2494,8 @@
       "name": "Image",
       "fullName": "PicoGK.Image",
       "namespace": "PicoGK",
-      "kind": "class",
-      "signature": "public class Image",
+      "kind": "abstract class",
+      "signature": "public abstract class Image",
       "documented": false,
       "members": [
         {
@@ -2751,8 +2751,9 @@
       "name": "ImageBWAbstract",
       "fullName": "PicoGK.ImageBWAbstract",
       "namespace": "PicoGK",
-      "kind": "class",
-      "signature": "public class ImageBWAbstract : Image",
+      "kind": "abstract class",
+      "baseType": "Image",
+      "signature": "public abstract class ImageBWAbstract : Image",
       "documented": false,
       "members": [
         {
@@ -2797,6 +2798,7 @@
       "fullName": "PicoGK.ImageColor",
       "namespace": "PicoGK",
       "kind": "class",
+      "baseType": "ImageColorAbstract",
       "signature": "public class ImageColor : ImageColorAbstract",
       "documented": false,
       "members": [
@@ -2834,8 +2836,9 @@
       "name": "ImageColorAbstract",
       "fullName": "PicoGK.ImageColorAbstract",
       "namespace": "PicoGK",
-      "kind": "class",
-      "signature": "public class ImageColorAbstract : Image",
+      "kind": "abstract class",
+      "baseType": "Image",
+      "signature": "public abstract class ImageColorAbstract : Image",
       "documented": false,
       "members": [
         {
@@ -2880,6 +2883,7 @@
       "fullName": "PicoGK.ImageGrayScale",
       "namespace": "PicoGK",
       "kind": "class",
+      "baseType": "ImageGrayscaleAbstract",
       "signature": "public class ImageGrayScale : ImageGrayscaleAbstract",
       "documented": false,
       "members": [
@@ -2931,8 +2935,9 @@
       "name": "ImageGrayscaleAbstract",
       "fullName": "PicoGK.ImageGrayscaleAbstract",
       "namespace": "PicoGK",
-      "kind": "class",
-      "signature": "public class ImageGrayscaleAbstract : Image",
+      "kind": "abstract class",
+      "baseType": "Image",
+      "signature": "public abstract class ImageGrayscaleAbstract : Image",
       "documented": false,
       "members": [
         {
@@ -2985,6 +2990,7 @@
       "fullName": "PicoGK.ImageRgb24",
       "namespace": "PicoGK",
       "kind": "class",
+      "baseType": "ImageColorAbstract",
       "signature": "public class ImageRgb24 : ImageColorAbstract",
       "documented": false,
       "members": [
@@ -3037,6 +3043,7 @@
       "fullName": "PicoGK.ImageRgba32",
       "namespace": "PicoGK",
       "kind": "class",
+      "baseType": "ImageColorAbstract",
       "signature": "public class ImageRgba32 : ImageColorAbstract",
       "documented": false,
       "members": [
@@ -9636,6 +9643,7 @@
       "fullName": "PicoGK.Viewer.CamPerspectiveArcball",
       "namespace": "PicoGK",
       "kind": "class",
+      "baseType": "Viewer.Camera",
       "signature": "public class Viewer.CamPerspectiveArcball : Viewer.Camera",
       "documented": false,
       "members": [
@@ -9715,8 +9723,8 @@
       "name": "Viewer.Camera",
       "fullName": "PicoGK.Viewer.Camera",
       "namespace": "PicoGK",
-      "kind": "class",
-      "signature": "public class Viewer.Camera",
+      "kind": "abstract class",
+      "signature": "public abstract class Viewer.Camera",
       "documented": true,
       "summary": "Abstract camera class to interact with the view",
       "members": [
@@ -12179,11 +12187,12 @@
       "uses": [
         "Voxels.voxOffset",
         "Voxels.voxShell",
+        "Voxels.voxBoolSubtract",
         "Voxels.BoolSubtract",
         "Voxels.bIsInside",
         "Voxels.CalculateProperties"
       ],
-      "code": "// Title: Grow a part, hollow it out, and measure a hollow part correctly\n// Uses: Voxels.voxOffset, Voxels.voxShell, Voxels.BoolSubtract, Voxels.bIsInside, Voxels.CalculateProperties\nusing System.Numerics;\nusing PicoGK;\n\nnamespace Patina.Reference.Examples;\n\npublic static class ShellAndOffset\n{\n    /// <summary>\n    /// Offsets are in mm: positive grows the part, negative shrinks it. voxShell with a negative value keeps the\n    /// outside and leaves a void inside.\n    ///\n    /// CalculateProperties counts a sealed void as solid, although bIsInside is false there. So a sealed shell\n    /// measures about the same as the full part. Open the void before measuring the material's volume.\n    /// </summary>\n    public static (float Grown, float Sealed, bool CentreInside, float Opened) Run(Library lib)\n    {\n        var sphere = Voxels.voxSphere(lib, Vector3.Zero, 10f);\n\n        var grown = sphere.voxOffset(2f);\n        grown.CalculateProperties(out var grownVolume, out _);\n\n        var shell = sphere.voxShell(-2f); // 2 mm wall\n        shell.CalculateProperties(out var sealedVolume, out _);\n        var centreInside = shell.bIsInside(Vector3.Zero);\n\n        var opened = shell.voxDuplicate();\n        opened.BoolSubtract(Voxels.voxSphere(lib, new Vector3(10, 0, 0), 3f)); // a hole through the wall\n        opened.CalculateProperties(out var openedVolume, out _);\n        return (grownVolume, sealedVolume, centreInside, openedVolume);\n    }\n}\n"
+      "code": "// Title: Grow a part, hollow it out, and measure a hollow part correctly\n// Uses: Voxels.voxOffset, Voxels.voxShell, Voxels.voxBoolSubtract, Voxels.BoolSubtract, Voxels.bIsInside, Voxels.CalculateProperties\nusing System.Numerics;\nusing PicoGK;\n\nnamespace Patina.Reference.Examples;\n\npublic static class ShellAndOffset\n{\n    /// <summary>\n    /// Offsets are in mm: positive grows the part, negative shrinks it. voxShell with a negative value keeps the\n    /// outside and leaves a void inside.\n    ///\n    /// CalculateProperties counts a sealed void as solid, although bIsInside is false there. So a sealed shell\n    /// measures about the same as the full part. Open the void before measuring the material's volume.\n    /// </summary>\n    public static (float Grown, float Sealed, bool CentreInside, float Subtracted, float Opened) Run(Library lib)\n    {\n        var sphere = Voxels.voxSphere(lib, Vector3.Zero, 10f);\n\n        var grown = sphere.voxOffset(2f);\n        grown.CalculateProperties(out var grownVolume, out _);\n\n        var shell = sphere.voxShell(-2f); // 2 mm wall\n        shell.CalculateProperties(out var sealedVolume, out _);\n        var centreInside = shell.bIsInside(Vector3.Zero);\n\n        // A void made by subtracting a smaller sphere is counted as solid in the same way.\n        var subtracted = sphere.voxBoolSubtract(Voxels.voxSphere(lib, Vector3.Zero, 8f));\n        subtracted.CalculateProperties(out var subtractedVolume, out _);\n\n        var opened = shell.voxDuplicate();\n        opened.BoolSubtract(Voxels.voxSphere(lib, new Vector3(10, 0, 0), 3f)); // a hole through the wall\n        opened.CalculateProperties(out var openedVolume, out _);\n        return (grownVolume, sealedVolume, centreInside, subtractedVolume, openedVolume);\n    }\n}\n"
     },
     {
       "name": "SphereVolume",

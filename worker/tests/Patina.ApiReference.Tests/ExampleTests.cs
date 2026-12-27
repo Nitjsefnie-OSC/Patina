@@ -56,10 +56,11 @@ public sealed class ExampleTests : IDisposable
     [Fact]
     public void Shell_and_offset()
     {
-        var (grown, sealedVolume, centreInside, opened) = ShellAndOffset.Run(_lib);
+        var (grown, sealedVolume, centreInside, subtracted, opened) = ShellAndOffset.Run(_lib);
         Near(Sphere(12f), grown, 0.02f);
         Assert.False(centreInside);
         Near(Sphere(10f), sealedVolume, 0.02f);
+        Near(Sphere(10f), subtracted, 0.02f);
         Assert.InRange(opened, Sphere(10f) - Sphere(8f) - 200f, Sphere(10f) - Sphere(8f));
     }
 

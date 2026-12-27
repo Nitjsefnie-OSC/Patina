@@ -28,7 +28,8 @@ format(search("offset")[0]); // a short text entry for an agent
 
 - `search` matches names and descriptions. It understands PicoGK's prefixes, so "offset" finds `Offset` and `voxOffset`, and a small list of other libraries' words, so "union" finds `BoolAdd`.
 - `suggest` returns the closest real names for one that doesn't exist, or nothing rather than a wild guess.
-- `explainCompilerError` reads errors CS1061, CS0117 and CS0246 (a name that doesn't exist) and CS7036 and CS1501 (a real member called wrongly), and returns suggestions or the real signatures. It was tested on messages from the .NET 10 compiler.
+- `explainCompilerError` reads errors CS1061, CS0117 and CS0246 (a name that doesn't exist) and CS7036 and CS1501 (a real member called wrongly), and returns suggestions or the real signatures. It takes a whole `dotnet build` line, or a code and message as the worker's diagnostics give them. It was tested on messages from the .NET 10 compiler.
+- Lookups include inherited members, so `ImageColor.nWidth` finds `Image.nWidth`.
 
 ## Keeping it up to date
 
@@ -40,6 +41,6 @@ This rebuilds `picogk.json` from the installed package and formats it. The worke
 
 ## What hasn't been done
 
-- The worker doesn't pass its compiler errors through `explainCompilerError` yet. That comes with the compile step ([#12](https://github.com/nabeel-w/Patina/issues/12)).
+- The worker doesn't pass its compiler errors through `explainCompilerError` yet. That is the rest of [#29](https://github.com/nabeel-w/Patina/issues/29), now that the worker compiles models.
 - ShapeKernel isn't included, because Patina doesn't depend on it yet.
 - The examples cover the basics: lattices, booleans, implicit shapes, offsets and shells, surface queries and meshes. Patina's own building blocks ([#21](https://github.com/nabeel-w/Patina/issues/21)) will need examples of their own.

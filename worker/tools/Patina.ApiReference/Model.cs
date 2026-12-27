@@ -16,6 +16,7 @@ public sealed record TypeEntry(
     string FullName,
     string Namespace,
     string Kind,
+    string? BaseType,
     string Signature,
     bool Documented,
     string? Summary,
