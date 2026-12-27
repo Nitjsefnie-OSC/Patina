@@ -37,7 +37,7 @@ describe("the requirements store", () => {
 
   test("approval applies it, records it and removes it from the waiting list", async () => {
     const proposal = await proposeOne();
-    const result = await store.approve(proposal.id, { approvedBy: "user" });
+    const result = await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash });
     expect(result.ok).toBe(true);
     expect(await readFile(join(folder, approvedFile), "utf8")).toBe(proposed);
     expect(await store.proposals()).toEqual([]);
@@ -61,7 +61,7 @@ describe("the requirements store", () => {
 
   test("history keeps every decision in order", async () => {
     const first = await proposeOne();
-    await store.approve(first.id, { approvedBy: "user" });
+    await store.approve(first.id, { approvedBy: "user", shownTextHash: first.textHash });
     const second = await proposeOne(approved);
     await store.reject(second.id, { rejectedBy: "user" });
     const lines = (await readFile(join(folder, historyFile), "utf8")).trim().split("\n");
@@ -72,8 +72,8 @@ describe("the requirements store", () => {
   test("a second proposal based on the old file can't be approved after the first", async () => {
     const first = await proposeOne();
     const second = await proposeOne("requirements:\n  - { check: mass, max: 90, unit: g }\n");
-    expect((await store.approve(first.id, { approvedBy: "user" })).ok).toBe(true);
-    const result = await store.approve(second.id, { approvedBy: "user" });
+    expect((await store.approve(first.id, { approvedBy: "user", shownTextHash: first.textHash })).ok).toBe(true);
+    const result = await store.approve(second.id, { approvedBy: "user", shownTextHash: second.textHash });
     expect(result.ok).toBe(false);
     expect(await readFile(join(folder, approvedFile), "utf8")).toBe(proposed);
   });
@@ -81,14 +81,45 @@ describe("the requirements store", () => {
   test("a hand edit to the approved file blocks an older proposal", async () => {
     const proposal = await proposeOne();
     await writeFile(join(folder, approvedFile), "requirements:\n  - { check: mass, max: 110, unit: g }\n");
-    expect((await store.approve(proposal.id, { approvedBy: "user" })).ok).toBe(false);
+    expect((await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash })).ok).toBe(false);
   });
 
   test("unknown or malformed ids are refused without touching the disk", async () => {
-    expect((await store.approve("not-an-id", { approvedBy: "user" })).ok).toBe(false);
-    expect((await store.approve("../../requirements", { approvedBy: "user" })).ok).toBe(false);
+    expect((await store.approve("not-an-id", { approvedBy: "user", shownTextHash: "" })).ok).toBe(false);
+    expect((await store.approve("../../requirements", { approvedBy: "user", shownTextHash: "" })).ok).toBe(false);
     expect((await store.reject("00000000-0000-0000-0000-000000000000", { rejectedBy: "user" })).ok).toBe(false);
     expect(await readFile(join(folder, approvedFile), "utf8")).toBe(approved);
+  });
+
+  test("a proposal edited on disk after it was shown isn't applied", async () => {
+    const proposal = await proposeOne();
+    const path = join(folder, proposalsFolder, `${proposal.id}.json`);
+    const edited = { ...proposal, text: "requirements:\n  - { check: mass, max: 9000, unit: g }\n" };
+    await writeFile(path, JSON.stringify(edited));
+    const result = await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash });
+    expect(result.ok).toBe(false);
+    expect(await readFile(join(folder, approvedFile), "utf8")).toBe(approved);
+  });
+
+  test("a damaged proposal file gives a clear error, and can still be rejected", async () => {
+    const proposal = await proposeOne();
+    const path = join(folder, proposalsFolder, `${proposal.id}.json`);
+    await writeFile(path, JSON.stringify({ ...proposal, text: undefined }));
+    const result = await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem).toContain('"text" is missing');
+    expect(await store.proposals()).toEqual([]);
+    expect((await store.reject(proposal.id, { rejectedBy: "user" })).ok).toBe(true);
+    expect((await store.history())[0]?.changes).toEqual([]);
+  });
+
+  test("a proposal whose id doesn't match its file name is refused", async () => {
+    const proposal = await proposeOne();
+    const path = join(folder, proposalsFolder, `${proposal.id}.json`);
+    await writeFile(path, JSON.stringify({ ...proposal, id: "11111111-1111-1111-1111-111111111111" }));
+    const result = await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem).toContain("doesn't match its file name");
   });
 
   test("an invalid proposal isn't saved", async () => {
@@ -101,7 +132,7 @@ describe("the requirements store", () => {
     await rm(join(folder, approvedFile));
     expect(await store.readApproved()).toBe("");
     const proposal = await proposeOne();
-    expect((await store.approve(proposal.id, { approvedBy: "user" })).ok).toBe(true);
+    expect((await store.approve(proposal.id, { approvedBy: "user", shownTextHash: proposal.textHash })).ok).toBe(true);
     expect(await readFile(join(folder, approvedFile), "utf8")).toBe(proposed);
   });
 

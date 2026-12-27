@@ -24,7 +24,7 @@ requirements:
   - { check: overhang_angle,  min: 45,  unit: deg }
 ```
 
-- A load has either `force: [x, y, z]` or `pressure: …`, and always a `unit`.
+- A load has either `force: [x, y, z]` or `pressure: …`, and always a `unit`. A positive pressure pushes into the surface, and a negative one pulls outwards, like suction.
 - Every limit has a `unit`, except a safety factor, which is a plain number.
 - `source` is optional free text on loads, supports and requirements, saying where a value came from.
 - Regions and materials are names only. A material is referred to by its id in the [material list](../../worker/src/Patina.Checks/Materials/materials.yaml). When the model's regions or the material ids are passed in, unknown names are errors, with the closest real names suggested.
@@ -53,7 +53,7 @@ Values are converted to Patina's working units in one place, [`units.ts`](src/un
 
 | Dimension | Working unit | Also accepted |
 | --- | --- | --- |
-| Length | mm | µm, um, cm, m, in |
+| Length | mm | µm (either way of typing µ), um, cm, m, in |
 | Mass | kg | mg, g, lb |
 | Force | N | kN, lbf |
 | Stress or pressure | MPa | Pa, kPa, N/mm^2, N/mm², GPa, bar, psi, ksi |
@@ -84,9 +84,9 @@ requirements-history.jsonl      one line per approval or rejection: who, when, w
 .patina/proposals/<id>.json     waiting for the user's decision
 ```
 
-- Each change is described in words, and limit changes are marked **looser** or **stricter**, so a loosened limit stands out.
-- Approval is refused if the approved file has changed since the proposal was made, so it can't undo a newer edit.
-- Approval works out the changes again from the two files, rather than trusting the ones stored with the proposal.
+- Each change is described in words and marked **looser**, **stricter** or **unclear**, so a loosened limit or a smaller load stands out. A load that moves to another region or turns is unclear, because it may make the part easier to pass.
+- Approval names the hash of the proposed text the user was shown, and is refused if the proposal has changed since. It is also refused if the approved file has changed since the proposal was made, so it can't undo a newer edit.
+- Approval works out the changes again from the two files, and refuses a proposal whose stored changes don't match. A damaged proposal file gives a clear error and can still be rejected.
 
 Keeping `approve` out of the agent's reach is the job of the tools ([#31](https://github.com/nabeel-w/Patina/issues/31)). This package only makes the two steps separate.
 

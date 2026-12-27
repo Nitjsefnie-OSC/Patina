@@ -1,5 +1,7 @@
 // Every unit conversion in this package happens here, so there is one place to check and test.
 //
+// µm is accepted with either the micro sign (U+00B5) or the Greek letter mu (U+03BC), which look the same.
+//
 // Values are converted to Patina's working units: mm, N, MPa and kg (see AGENTS.md), with angles
 // in degrees and stiffness in N/mm. Factors are exact definitions, from NIST Special Publication
 // 811 (2008), appendix B, unless a comment says otherwise.
@@ -35,7 +37,7 @@ const pound = 0.45359237; // kg, exact
 
 /** Multiply a value in the unit by this factor to get the working unit. */
 const factors: Record<Exclude<Dimension, "ratio">, Record<string, number>> = {
-  length: { µm: 1e-3, um: 1e-3, mm: 1, cm: 10, m: 1000, in: inch },
+  length: { µm: 1e-3, μm: 1e-3, um: 1e-3, mm: 1, cm: 10, m: 1000, in: inch },
   mass: { mg: 1e-6, g: 1e-3, kg: 1, lb: pound },
   force: { N: 1, kN: 1000, lbf: poundForce },
   stress: {

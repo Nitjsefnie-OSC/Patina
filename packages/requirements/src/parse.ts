@@ -51,7 +51,7 @@ export interface PressureLoad extends Sourced {
   name: string;
   region: string;
   kind: "pressure";
-  /** Pressure into the surface, in MPa once converted. */
+  /** Pressure into the surface, in MPa once converted. A negative pressure pulls the surface outwards, like suction. */
   pressure: Quantity;
 }
 
@@ -246,7 +246,8 @@ class Reader {
       return undefined;
     }
     if (isScalar(node) && typeof node.value === "string") {
-      const match = /^\s*(-?[\d.]+(?:e-?\d+)?)\s*(\S+)\s*$/i.exec(node.value);
+      // A number followed by a unit that contains at least one letter or symbol, such as "1.5 mm" or "2kN".
+      const match = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*([^\s\d.][^\s]*)\s*$/i.exec(node.value);
       const fix = match
         ? `Write the number and the unit separately, as in "${path.split(".").pop()}: ${match[1]}, unit: ${match[2]}".`
         : "Write a number, such as 1.5.";
