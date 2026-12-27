@@ -112,7 +112,7 @@ describe("builds for the MCP tools", () => {
       },
     });
     const result = await projectCore(folder, failing(error)).build(request, () => {}, live());
-    expect(result).toMatchObject({ ok: false, compileErrors: true });
+    expect(result).toMatchObject({ ok: false, kind: "compile", codes: ["CS1061"] });
     if (result.ok) throw new Error("It should have failed.");
     expect(result.message).toContain("Part.cs:3:9: CS1061");
     expect(result.message).toContain("Voxels.Offset");
@@ -121,13 +121,13 @@ describe("builds for the MCP tools", () => {
   test("return other failures as they are", async () => {
     const error = new PatinaError({ message: "The build took too long.", data: { kind: "timed_out" } });
     const result = await projectCore(folder, failing(error)).build(request, () => {}, live());
-    expect(result).toEqual({ ok: false, message: "The build took too long.", compileErrors: false });
+    expect(result).toEqual({ ok: false, message: "The build took too long.", kind: "timed_out", codes: [] });
   });
 
   test("say when there is no model", async () => {
     await rm(join(folder, "model"), { recursive: true });
     const result = await projectCore(folder, fakeBuild()).build(request, () => {}, live());
-    expect(result).toMatchObject({ ok: false, compileErrors: false });
+    expect(result).toMatchObject({ ok: false, codes: [] });
     if (result.ok) throw new Error("It should have failed.");
     expect(result.message).toContain("There is no model");
   });
@@ -136,7 +136,7 @@ describe("builds for the MCP tools", () => {
     const controller = new AbortController();
     controller.abort();
     const result = await projectCore(folder, fakeBuild()).build(request, () => {}, controller.signal);
-    expect(result).toEqual({ ok: false, message: "The build was cancelled.", compileErrors: false });
+    expect(result).toEqual({ ok: false, message: "The build was cancelled.", codes: [] });
     expect(existsSync(join(folder, LAST_BUILD))).toBe(false);
   });
 
@@ -196,7 +196,7 @@ describe("builds for the MCP tools", () => {
       return built;
     };
     const result = await projectCore(folder, cancelling).build(request, () => {}, controller.signal);
-    expect(result).toEqual({ ok: false, message: "The build was cancelled.", compileErrors: false });
+    expect(result).toEqual({ ok: false, message: "The build was cancelled.", codes: [] });
     expect(readdirSync(folder).sort()).toEqual(["model"]);
   });
 

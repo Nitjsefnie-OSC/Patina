@@ -126,6 +126,50 @@ describe("read_docs", () => {
     expect(example.text).toContain("voxShell");
   });
 
+  test("explains how to write a Patina model, with the example bracket", async () => {
+    for (const query of [
+      "template",
+      "IDesign",
+      "Param attribute",
+      "ParamAttribute",
+      "how to write a model",
+      "designs",
+    ]) {
+      const { text, isError } = await call("read_docs", { query });
+      expect(isError).toBe(false);
+      expect(text).toStartWith("How to write a Patina model:");
+      expect(text).toContain("[MaxSize(x, y, z)]");
+      expect(text).toContain("PATINA006");
+      expect(text).toContain("public sealed class Bracket : IDesign");
+    }
+  });
+
+  test("keeps PicoGK answers free of the model guide", async () => {
+    for (const query of ["offset voxels", "mesh from voxels"]) {
+      const { text } = await call("read_docs", { query });
+      expect(text).not.toContain("How to write a Patina model");
+      expect(text).not.toContain('ask for "template"');
+    }
+  });
+
+  test("only points to the guide when a word could mean PicoGK too", async () => {
+    const { text } = await call("read_docs", { query: "beam lattice parameters" });
+    expect(text).toStartWith('To learn how a Patina model is written, ask for "template".');
+    expect(text).not.toContain("How to write a Patina model");
+    expect(text).toContain("found:");
+  });
+
+  test("doesn't break on words that every JavaScript object has", async () => {
+    for (const query of ["constructor", "toString", "valueOf", "__proto__"]) {
+      const { isError } = await call("read_docs", { query });
+      expect(isError).toBe(false);
+    }
+  });
+
+  test("tells the agent where to start", async () => {
+    expect(client.getInstructions()).toContain('read_docs with "template"');
+  });
+
   test("keeps to the limit", async () => {
     const { text } = await call("read_docs", { query: "voxels", limit: 2 });
     expect(text).toContain("2 found");
@@ -381,7 +425,7 @@ describe("build", () => {
       new Promise((resolve) => {
         started();
         signal.addEventListener("abort", () =>
-          resolve({ ok: false, message: "The build was cancelled.", compileErrors: false }),
+          resolve({ ok: false, message: "The build was cancelled.", kind: "cancelled", codes: [] }),
         );
       });
     const controller = new AbortController();
@@ -414,7 +458,8 @@ describe("build", () => {
     core.next = async () => ({
       ok: false,
       message: "The model didn't compile.\nBracket.cs:3:5: CS1061: no Offsett\n  Did you mean Voxels.Offset?",
-      compileErrors: true,
+      kind: "compile",
+      codes: ["CS1061"],
     });
     const { text, isError } = await call("build");
     expect(isError).toBe(true);
@@ -423,10 +468,86 @@ describe("build", () => {
   });
 
   test("returns other failures with their own advice", async () => {
-    core.next = async () => ({ ok: false, message: "The build took longer than 60 s.", compileErrors: false });
+    core.next = async () => ({ ok: false, message: "The build took longer than 60 s.", kind: "timed_out", codes: [] });
     const { text, isError } = await call("build");
     expect(isError).toBe(true);
     expect(text).toContain("Next: change the model or its parameters as the message says");
+  });
+
+  test("points to what a model may use when a call is refused", async () => {
+    core.next = async () => ({
+      ok: false,
+      message: "Bracket.cs:4:9: PATINA006: File isn't available to a model.",
+      kind: "compile",
+      codes: ["PATINA006"],
+    });
+    const { text } = await call("build");
+    expect(text).toContain('Next: use only what a model may use, which read_docs "template" lists.');
+    expect(text).not.toContain("real PicoGK names");
+  });
+
+  test("names params.json when a saved value no longer fits the model", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Plate: 8 }));
+    core.next = async () => ({
+      ok: false,
+      message: 'The model has no parameter called "Plate". It has Thickness.',
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text, isError } = await call("build");
+    expect(isError).toBe(true);
+    expect(text).toContain("This value comes from params.json: Plate=8.");
+    expect(text).toContain("set it to null");
+  });
+
+  test("names only the saved values the worker blamed", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Plate: 8, Wall: 50 }));
+    core.next = async () => ({
+      ok: false,
+      message: "Wall is 50 mm, but must be at most 4 mm.",
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text } = await call("build");
+    expect(text).toContain("This value comes from params.json: Wall=50.");
+    expect(text).not.toContain("Plate=8");
+  });
+
+  test("doesn't blame params.json for a value given to this build", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Plate: 5 }));
+    core.next = async () => ({
+      ok: false,
+      message: "Plate is 50 mm, but must be at most 10 mm.",
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text } = await call("build", { parameters: { Plate: 50 } });
+    expect(text).not.toContain("params.json");
+    expect(text).toContain("Next: change the model or its parameters");
+  });
+
+  test("points to the model rules for the other Patina errors", async () => {
+    core.next = async () => ({
+      ok: false,
+      message:
+        'Bracket.cs:1:1: PATINA005: Bracket must declare the largest box it can ever fill, such as "[MaxSize(60, 40, 60)]".',
+      kind: "compile",
+      codes: ["PATINA005"],
+    });
+    const { text } = await call("build");
+    expect(text).toContain("Next: follow the rules for IDesign, [MaxSize] and [Param]");
+  });
+
+  test("gives the usual advice for a bad value when params.json is empty", async () => {
+    core.next = async () => ({
+      ok: false,
+      message: "Plate is 50 mm, but must be at most 10 mm.",
+      kind: "invalid_parameter",
+      codes: [],
+    });
+    const { text } = await call("build", { parameters: { Plate: 50 } });
+    expect(text).not.toContain("params.json");
+    expect(text).toContain("Next: change the model or its parameters");
   });
 
   test("shows what the model printed, without control characters", async () => {
@@ -513,4 +634,18 @@ describe("compare", () => {
     expect((await call("compare", { from: 0, to: 1 })).isError).toBe(true);
     expect((await call("compare", { from: 1.5, to: 2 })).isError).toBe(true);
   });
+});
+
+test("the model guide names every namespace the worker allows", async () => {
+  const { MODEL_GUIDE } = await import("./server.ts");
+  const screen = await readFile(join(import.meta.dir, "../../../worker/src/Patina.Worker/ModelScreen.cs"), "utf8");
+  const list = screen.split("AllowedNamespaces =")[1]?.split("];")[0] ?? "";
+  const names = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
+  expect(names).toContain("PicoGK.Shapes");
+  // The collections and compiler notes are named as a group.
+  const own = names.filter(
+    (name) => !name.startsWith("System.Collections") && name !== "System.Diagnostics.CodeAnalysis",
+  );
+  for (const name of own) expect(MODEL_GUIDE).toMatch(new RegExp(`(^|[ (])${name.replaceAll(".", "\\.")}[,. )]`, "m"));
+  expect(MODEL_GUIDE).toContain("the collections");
 });

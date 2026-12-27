@@ -8,20 +8,20 @@ Start it with `patina mcp`, in a project folder or with `--project <folder>`. It
 claude mcp add patina -- bun /path/to/patina/packages/core/src/cli.ts mcp --project /path/to/project
 ```
 
-This has been tested with the MCP SDK's own client, not yet with Claude Code itself. `build` runs the model, so like `patina build` it works only on macOS for now. The tests use a stand-in for the geometry worker, so a build over MCP has not yet run with the real worker.
+`build` runs the model, so like `patina build` it works only on macOS for now. The automated tests use the MCP SDK's own client and a stand-in for the geometry worker. On 27 December 2026 it was also checked by hand on an Apple Silicon Mac, with Claude Code 2.1.345 and the real worker ([results](https://github.com/nabeel-w/Patina/pull/115#issuecomment-8132526201)). The changes since then, the model guide and the clearer advice after a failed build, have not been checked with Claude Code.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `read_docs` | Searches the [PicoGK reference](../reference/README.md). Give an example's name to read its code |
+| `read_docs` | Searches the [PicoGK reference](../reference/README.md). Give an example's name to read its code. Ask for "template", or about `IDesign` or `Param`, to learn how a Patina model is written, with the example bracket |
 | `propose_requirements` | Saves a proposed `requirements.yaml` for the user to approve. It never changes the approved file, and no tool can approve it |
 | `write_model` | Creates or changes the one C# file in `model/`, as a whole file or as exact edits |
 | `build` | Compiles and builds the model, with progress and cancelling. Returns compile errors with real PicoGK names, or the volume and size. The part goes to `.patina/last-build.stl` |
 | `set_params` | Changes values in `params.json`. `null` goes back to the model's default |
 | `compare` | Reports what changed between two saved versions |
 
-A successful reply ends with a suggested next step, and a refusal says what went wrong and what to change. A build only measures: nothing is checked against the requirements yet, and the reply says so.
+A successful reply ends with a suggested next step, and a refusal says what went wrong and what to change. After a failed build, the advice depends on why: real PicoGK names for a compile error, what a model may use for `PATINA006`, and `params.json` for a parameter the model no longer has. The server also gives connecting agents a short note on how to start. A build only measures: nothing is checked against the requirements yet, and the reply says so.
 
 Not offered yet: `check`, `estimate` and `render`. Some checks, the formulas and the preview images exist as C# libraries, but the geometry worker has no message to run them yet. Saving a version is done by the user with `patina save`.
 
