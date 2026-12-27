@@ -102,7 +102,10 @@ export function explain(error: PatinaError, modelPath: string): string {
 function hints(code: string, message: string): string[] {
   const help = explainCompilerError(message, code);
   if (!help) return [];
-  if (help.signatures.length > 0) return ["  PicoGK has:", ...help.signatures.map((signature) => `    ${signature}`)];
+  if (help.signatures.length > 0) {
+    const heading = help.guess ? "  If this is a PicoGK call, PicoGK has:" : "  PicoGK has:";
+    return [heading, ...help.signatures.map((signature) => `    ${signature}`)];
+  }
   if (help.suggestions.length === 0) return [];
   const names = help.suggestions;
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;

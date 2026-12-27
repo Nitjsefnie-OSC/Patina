@@ -65,6 +65,28 @@ test("suggests real PicoGK names for ones that don't exist", () => {
   ]);
 });
 
+test("words hints that are only a guess as a guess", () => {
+  const error = new PatinaError({
+    message: "The model has 2 compile errors.",
+    data: {
+      kind: "compile",
+      diagnostics: [
+        {
+          line: 21,
+          column: 14,
+          code: "CS0411",
+          message:
+            "The type arguments for method 'ParallelEnumerable.Union<TSource>(ParallelQuery<TSource>, IEnumerable<TSource>)' cannot be inferred from the usage. Try specifying the type arguments explicitly.",
+        },
+        { line: 22, column: 5, code: "CS1501", message: "No overload for method 'voxShell' takes 4 arguments" },
+      ],
+    },
+  });
+  const lines = explain(error, "/m/Bracket.cs").split("\n");
+  expect(lines[2]).toBe("  If you meant a PicoGK method, try Voxels.BoolAdd, Voxels.voxBoolAdd or Voxels.voxCombine.");
+  expect(lines[4]).toBe("  If this is a PicoGK call, PicoGK has:");
+});
+
 test("prints compile errors with their position", () => {
   const error = new PatinaError({
     message: "The model has 1 compile error.",
