@@ -2,7 +2,7 @@
 
 The built-in agent's design loop ([#33](https://github.com/nabeel-w/Patina/issues/33)), for when Patina runs the conversation itself: with a local model, an API key (#35) or a ChatGPT plan (#34).
 
-**Status:** built as a library, and tested only with a stand-in model. No command uses it yet, and no real model has been tried. `patina chat` and the first real model, a local one, come next.
+**Status:** built, and used by `patina chat` in [packages/core](../core/src/chat.ts). Tested only with stand-in models: no real model has been tried yet.
 
 ## How it works
 
@@ -22,8 +22,17 @@ The built-in agent's design loop ([#33](https://github.com/nabeel-w/Patina/issue
 
 ## Models
 
-`Model` is a small interface: a system prompt, the messages and the tools go in, words and tool calls come out, with the tokens used. Each provider gets an adapter to it. None is in this package yet.
+`Model` is a small interface: a system prompt, the messages and the tools go in, words and tool calls come out, with the tokens used. Each provider gets an adapter to it.
+
+- `localModel()` talks to Ollama, at `http://localhost:11434/v1` unless told otherwise, or any server that speaks OpenAI's chat API. It needs no key. It sends no images, because most local models can't read them, and says how many were left out.
+
+Adapters for API keys (#35) and ChatGPT plans (#34) come later. They will use the same [AI SDK](https://ai-sdk.dev).
+
+## Dependencies
+
+- `ai` 7.1.21 and `@ai-sdk/openai-compatible` 3.0.112, the Vercel AI SDK, both Apache-2.0. They bring 22 more packages, all Apache-2.0, MIT or ISC, except `json-schema`, which is AFL-2.1 or BSD-3-Clause and used under BSD-3-Clause.
+- `@modelcontextprotocol/client` 2.6.0, already in Patina.
 
 ## Testing
 
-`bun test packages/agent` runs the loop on a stand-in model and a stand-in core. It covers each way to stop, progress, an unknown tool, a proposal, a cancel, a model error, and resuming. It doesn't build a real part. That needs `patina chat` and the geometry worker on macOS.
+`bun test packages/agent` runs the loop on a stand-in model and a stand-in core. It covers each way to stop, progress, an unknown tool, a proposal, a cancel, a model error, and resuming. `local.test.ts` runs the local adapter against a stand-in server that answers as Ollama does. `packages/core/src/agent.e2e.ts` runs the loop with the real core and worker, and a stand-in model, on macOS only.

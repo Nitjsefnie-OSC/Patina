@@ -169,6 +169,28 @@ The stops were sent by a script, not with Ctrl-C in a terminal.
 
 Not tested yet: a design from a request to a checked part with either agent, which needs macOS, and Gemini CLI and Copilot CLI at all. The sign-in commands that Patina names come from each agent's documentation, and have not been checked against the programs themselves.
 
+### Patina's own agent
+
+**Built**, as a terminal command, and tested only with stand-in models so far. API keys (#35) and ChatGPT plans (#34) come later. For now it works with a local model, through [Ollama](https://ollama.com) or any server that speaks OpenAI's chat API, so no key is involved.
+
+```sh
+ollama pull qwen3
+bun run patina chat --model qwen3 --project /path/to/project
+bun run patina chat --sessions --project /path/to/project       # the saved conversations
+bun run patina chat --model qwen3 --resume --project /path/to/project   # carry on with the latest
+```
+
+- **The same tools as other agents.** It uses Patina's own MCP server, in the same process, so every rule that the tools enforce holds.
+- **Code decides when to stop**, as [the loop](#the-loop) describes. The limits are in [packages/agent](../packages/agent/README.md).
+- **You approve requirements** by typing `/review`, which runs `patina review` in the same terminal. The model can't type it.
+- **Conversations are saved** in `.patina/session.db`, which Git ignores, and can be resumed.
+- **Before it starts, it says where the model runs.** With a server on this computer, nothing leaves it. With any other address, your messages, the model code, results and requirements go there.
+- **Images aren't sent** to a local model yet, because most can't read them. The tool reply says how many were made.
+- **The model's words are marked** `agent>`, and Patina's own `[Patina]`, so the model can't write a line that looks like a result.
+- **Ollama's context is short by default,** and it drops the start of a long conversation without saying so. Patina's instructions and tools alone need several thousand tokens, so start Ollama with a longer one, such as `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`.
+
+Not tested yet: any real model. Smaller models may not manage the loop at all, which is what the guided mode below is for.
+
 ### Local models
 
 Smaller models will struggle to write geometry code from scratch. For them, a **guided mode** lets the model pick a building block and set its parameters. The target is a laptop with 16 GB of memory. This comes after everything else.

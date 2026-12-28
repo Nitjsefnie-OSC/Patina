@@ -411,6 +411,25 @@ describe("the loop", () => {
     await agent.close();
   });
 
+  test("a call with unreadable arguments isn't run, and the model is told why", async () => {
+    const bad = { ...call("check", {}), invalid: "Patina couldn't read the arguments for check. Nothing was run." };
+    const model = scripted([reply("", [bad]), reply("Sorry.")]);
+    const core = fakeCore([0.09]);
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", live())).toEqual({ kind: "answered" });
+    expect(core.checks).toBe(0);
+    expect(agent.messages.find((it) => it.role === "tool")).toMatchObject({ isError: true, text: bad.invalid });
+    await agent.close();
+  });
+
+  test("says in its own words when the model's reply was cut off", async () => {
+    const model = scripted([{ ...reply("The bracket needs"), cutOff: true }]);
+    const { agent, events } = await start(model, fakeCore([]));
+    await agent.send("Go", live());
+    expect(events).toContainEqual({ type: "notice", message: expect.stringContaining("cut off at its length limit") });
+    await agent.close();
+  });
+
   test("a proposal through the agent leaves requirements.yaml alone", async () => {
     const text = "requirements:\n  - { check: mass, max: 1000, unit: g }\nnot_covered: []\n";
     const model = scripted([
