@@ -40,6 +40,7 @@ const fakeBuild =
         vdbPath: join(params.outputFolder, "part.vdb"),
         stlPath,
         timings: { compileSeconds: 0, buildSeconds: 0, measureSeconds: 0 },
+        checks: [],
         log: "hello",
       },
       versions: engine,
@@ -239,6 +240,58 @@ function fakeWorker(options: { fail?: PatinaError; slow?: boolean } = {}) {
 }
 
 const view = { azimuthDeg: 45, elevationDeg: 35.264 };
+
+describe("checks for the MCP tools", () => {
+  const mass = "requirements:\n  - { check: mass, max: 120, unit: g }\n";
+
+  test("check builds with the approved requirements and writes out the worker's outcomes", async () => {
+    await writeFile(join(folder, "requirements.yaml"), `material: pla-fdm\n${mass}`);
+    const seen: BuildParams[] = [];
+    const stages: Stage[] = [];
+    const checking: typeof runBuild = async (params, signal, onStage) => {
+      const built = await fakeBuild(seen)(params, signal, onStage);
+      const requirement = params.requirements?.list[0] ?? { check: "mass" };
+      const result = {
+        requirement,
+        outcome: "fail" as const,
+        values: [0.1312],
+        unit: "kg",
+        explanation: "It weighs 131.2 g, over the 120 g limit.",
+        method: "volume × density",
+        voxelSizeMm: params.voxelSizeMm,
+      };
+      return { ...built, result: { ...built.result, checks: [result] } };
+    };
+    const result = await projectCore(folder, checking).check(request, (it) => stages.push(it), live());
+    expect(result).toMatchObject({ ok: true, voxelSizeMm: 0.5, passed: false, outcomes: ["fail"] });
+    if (!result.ok) throw new Error(result.message);
+    expect(result.described).toContain("It weighs 131.2 g");
+    expect(result.summary).toBe("0 of 1 requirements passed: 1 failed.");
+    expect(seen[0]?.requirements).toMatchObject({ material: "pla-fdm", list: [{ check: "mass" }] });
+    expect(stages).toEqual(["compile", "build", "measure"]);
+    expect(existsSync(join(folder, LAST_BUILD))).toBe(false);
+  });
+
+  test("check says there is nothing to check without requirements", async () => {
+    const result = await projectCore(folder, fakeBuild()).check(request, () => {}, live());
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("nothing to check") });
+  });
+
+  test("check passes on a compile error with its hints", async () => {
+    await writeFile(join(folder, "requirements.yaml"), mass);
+    const error = new PatinaError({
+      message: "The model didn't compile.",
+      data: {
+        kind: "compile",
+        diagnostics: [
+          { line: 3, column: 9, code: "CS1061", message: "'Voxels' does not contain a definition for 'Offsett'" },
+        ],
+      },
+    });
+    const result = await projectCore(folder, failing(error)).check(request, () => {}, live());
+    expect(result).toMatchObject({ ok: false, kind: "compile", codes: ["CS1061"] });
+  });
+});
 
 describe("estimates and images for the MCP tools", () => {
   test("estimate asks the worker and closes it", async () => {

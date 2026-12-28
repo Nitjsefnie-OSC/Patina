@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { type Core, createServer, serveStdio } from "@patina/mcp";
 import { explain, runBuild, UsageError } from "./build.ts";
 import { readLimits } from "./project.ts";
+import { allPassed, describeResults, summarise } from "./requirements.ts";
 import { describeComparison } from "./version-commands.ts";
 import { compareVersions, ProjectVersions } from "./versions.ts";
 import { GeometryWorker, PatinaError } from "./worker.ts";
@@ -69,6 +70,27 @@ export function projectCore(
 ): Core {
   const versions = new ProjectVersions(project);
   return {
+    async check({ voxelSizeMm, parameters }, onStage, signal) {
+      let modelPath = "The model";
+      try {
+        modelPath = (await versions.currentModel()).path;
+        const result = await versions.check({ voxelSizeMm, parameters }, (params) => build(params, signal, onStage));
+        if (signal.aborted) throw new PatinaError({ message: "The check was cancelled." });
+        return {
+          ok: true,
+          voxelSizeMm: result.voxelSizeMm,
+          described: describeResults(result.checks),
+          summary: summarise(result.checks),
+          passed: allPassed(result.checks),
+          outcomes: result.checks.map((it) => it.outcome),
+          log: result.log,
+        };
+      } catch (error) {
+        if (!(error instanceof PatinaError)) throw error;
+        const { kind, diagnostics = [] } = error.details ?? {};
+        return { ok: false, message: explain(error, modelPath), kind, codes: diagnostics.map((it) => it.code) };
+      }
+    },
     estimate: (formula, inputs) =>
       withWorker(startWorker, async (worker) => {
         const result = await worker.estimate({ ...(formula ? { formula } : {}), inputs });

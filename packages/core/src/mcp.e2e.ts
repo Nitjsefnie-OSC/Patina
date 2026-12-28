@@ -101,6 +101,9 @@ test.if(process.platform === "darwin")(
     expect(text(built)).toContain("Built Bracket.cs");
     const drawn = await call("render");
     expect(drawn.content.filter((it) => it.type === "image")).toHaveLength(1);
+    await writeFile(join(folder, "requirements.yaml"), "requirements:\n  - { check: single_body }\n");
+    const checked = await call("check");
+    expect(text(checked)).toContain("This is about the part built with 0.5 mm voxels");
   },
-  180_000,
+  240_000,
 );

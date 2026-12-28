@@ -36,8 +36,8 @@ Use only the headings you need, in this order:
 - Every pull request is built and tested on macOS ARM64, Windows x64 and Linux x64, and reports the PicoGK version and a measured volume for each (#10).
 - Starter material list for AlSi10Mg, 316L, Ti-6Al-4V, PLA, PETG and PA12. Every value has a source and a condition, values without a trustworthy source are left out, and you can add your own (#26).
 - Preview images of a part from any angle, with section cuts and failed areas marked. They need no window or display (#28).
-- Checks for the thinnest wall and the narrowest gap, with the width and position of each place that is too narrow. Ordinary corners don't count, and sharp edges where a lattice was cut are listed as inconclusive. No command runs the checks yet (#23).
-- Checks for mass, size and a single body. Each result is pass, fail or inconclusive, with the value, how it was obtained, and what to change. Loose pieces are listed with their volume and position. No command runs the checks yet (#22).
+- Checks for the thinnest wall and the narrowest gap, with the width and position of each place that is too narrow. Ordinary corners don't count, and sharp edges where a lattice was cut are listed as inconclusive. (#23).
+- Checks for mass, size and a single body. Each result is pass, fail or inconclusive, with the value, how it was obtained, and what to change. Loose pieces are listed with their volume and position. (#22).
 - Structural formulas for axial, bending, bearing and hoop stress, cantilever deflection, column buckling and lattice stiffness. Each has a source and a valid range, and is inconclusive outside it (#25).
 - Geometry worker that compiles a C# model, builds it in a separate process, and measures its volume and size. Compile errors give the line, column and code, and a model that crashes does not stop the worker (#12).
 - `patina build <model.cs>` writes an STL and prints the volume, size and time. Set the voxel size with `--voxel`, parameters with `--param` and the file with `--out` (#17).
@@ -49,6 +49,7 @@ Use only the headings you need, in this order:
 - Large lattices are measured about 10 times faster. A 100 mm gyroid cube with 0.25 mm voxels takes 3 seconds (#101).
 - A model whose surface has holes is refused with an explanation. Before, it gave a wrong volume and a broken STL (#101).
 - `bun run package` puts the geometry worker, .NET and the sandbox launcher in one folder that needs no .NET installation. The command and the apps are not in it yet (#16).
+- `patina check` builds a project's model and checks the part against `requirements.yaml`: mass, size, single body, minimum wall and minimum gap. Requirements that Patina can't check yet are listed and never count as passed. `patina save` keeps each result with the version, and now stops if `requirements.yaml` has a mistake (#112).
 - Release workflow that builds, checksums and publishes assets when a version is tagged.
 - `requirements.yaml` is read and validated, with the line and a suggested fix for each mistake, units converted in one place, and agent proposals kept apart until the user approves them (#19).
 - Ten bracket problems for the benchmark, from easy to hard, two of which can't be solved as stated. Every load, limit and material value has a source or a hand calculation (#41).
@@ -56,7 +57,7 @@ Use only the headings you need, in this order:
 - `patina build` suggests real PicoGK names under a compile error about one that doesn't exist, and shows the real signatures when a method is called wrongly (#29).
 - `patina mcp` offers Patina's tools to your own agent, such as Claude Code, over MCP: search the PicoGK reference, propose requirements for your approval, write the model, build it with progress and cancelling, set parameters, and compare versions. Successful replies end with a suggested next step, and refusals say what to change (#30).
 - Agents connected over MCP can ask how to write a Patina model and get a working example, and a failed build now names `params.json` when a saved value no longer fits the model (#30).
-- Agents connected over MCP can run a structural formula with `estimate`, and see the latest build from any angle, with a section cut, with `render`. An estimate says when it applies and where it comes from, and never passes a requirement (#30).
+- Agents connected over MCP can check the part against your requirements with `check`, run a structural formula with `estimate`, and see the latest build from any angle, with a section cut, with `render`. An estimate says when it applies and where it comes from, and never passes a requirement (#30).
 
 ### Fixed
 

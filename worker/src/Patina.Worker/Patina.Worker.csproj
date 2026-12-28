@@ -19,6 +19,10 @@
     <ProjectReference Include="../Patina.Sdk/Patina.Sdk.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Patina.Worker.Tests" />
+  </ItemGroup>
+
   <!-- Models are compiled at run time, which needs .NET's reference assemblies next to the worker. -->
   <Target Name="IncludeReferenceAssemblies" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveTargetingPackAssets">
     <ItemGroup>

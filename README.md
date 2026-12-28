@@ -51,10 +51,10 @@ Patina closes that loop. You state what the part must do, the agent writes a Pic
 | Preview images from any angle, with section cuts and failed areas marked | **Built**. Agents can ask for them over MCP with `render` |
 | Searchable PicoGK reference for agents, with compiled examples | **Built**. `patina build` uses it to suggest real names under compile errors |
 | Starter material list, with a source for every value | **Built**, and used by the mass check |
-| Mass, size, single body, minimum wall and minimum gap checks | **Built**, as a library with tests. No command runs them yet |
+| Mass, size, single body, minimum wall and minimum gap checks | **Built**, as [`patina check`](docs/verification.md#checking-a-part), which also lists the requirements that Patina can't check yet. macOS only for now, because it runs the model |
 | Structural formulas, tested against published examples | **Built**. Agents can run them over MCP with `estimate`, but no check uses them yet |
-| Reading, validating and approving `requirements.yaml` | **Built**, as a library with tests. Agents can propose changes over MCP, but there is no command to approve them yet |
-| Agent tools over MCP, for Claude Code and other agents | **Started**. `patina mcp` offers eight of the nine tools. `check` waits for [#112](https://github.com/nabeel-w/Patina/issues/112). The first six were tested by hand with Claude Code and the real worker on macOS, before the model guide was added |
+| Reading, validating and approving `requirements.yaml` | **Built**. `patina check` and `patina save` read it. Agents can propose changes over MCP, but there is no command to approve them yet |
+| Agent tools over MCP, for Claude Code and other agents | **Built**. `patina mcp` offers all nine tools in the agent document. The first six were tested by hand with Claude Code and the real worker on macOS, before the model guide was added. `estimate`, `render` and `check` haven't been tried with Claude Code yet |
 | A folder with the geometry worker and .NET, so that .NET need not be installed | **Built**, but the `patina` command is not in it yet and there is nothing to download |
 | Design loop, the other checks and AI connections | Planned, [M1](docs/roadmap.md#m1-design-loop) |
 | FEA, and refining designs from its results | Proposed, [M2](docs/roadmap.md#m2-simulation) |

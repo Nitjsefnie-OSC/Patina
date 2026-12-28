@@ -3,6 +3,7 @@ export type {
   BuildFailed,
   BuildRequest,
   Built,
+  Checked,
   Core,
   Estimated,
   FailureKind,
@@ -14,5 +15,5 @@ export type {
   ServerOptions,
   Stage,
 } from "./server.ts";
-export { createServer, VIEWS } from "./server.ts";
+export { createServer, materialIds, VIEWS } from "./server.ts";
 export { serveStdio } from "./stdio.ts";

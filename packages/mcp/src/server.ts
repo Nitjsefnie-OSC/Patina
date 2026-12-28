@@ -56,11 +56,28 @@ export interface Core {
   build(request: BuildRequest, onStage: (stage: Stage) => void, signal: AbortSignal): Promise<Built | BuildFailed>;
   /** Text describing what changed between two saved versions. Throws an error that says what to do if it can't. */
   compare(from: number, to: number): Promise<string>;
+  /**
+   * Builds the project's current model and checks it against the approved requirements.yaml. The worker decides
+   * every outcome. Throws only for a mistake in Patina itself.
+   */
+  check(request: BuildRequest, onStage: (stage: Stage) => void, signal: AbortSignal): Promise<Checked | BuildFailed>;
   /** Runs a formula, or lists them all when `formula` is undefined. */
   estimate(formula: string | undefined, inputs: Record<string, number>): Promise<Estimated | Refused>;
   /** Draws the part from the latest build. */
   render(request: RenderRequest, signal: AbortSignal): Promise<Rendered | Refused>;
 }
+
+/** What the worker found, already written out. `passed` is true only when every requirement passed. */
+export type Checked = {
+  ok: true;
+  voxelSizeMm: number;
+  /** One entry per requirement, with its outcome, values and what to do. */
+  described: string;
+  summary: string;
+  passed: boolean;
+  outcomes: ("pass" | "fail" | "inconclusive" | "not_checked")[];
+  log: string;
+};
 
 export type FormulaSummary = {
   id: string;
@@ -164,8 +181,8 @@ const ABOUT_MODELS = /\b(idesign|params?|paramattribute|maxsize(attribute)?|sdk|
 /** Words that also fit PicoGK, so they get only a pointer when PicoGK has answers. */
 const MAYBE_ABOUT_MODELS = /\b(designs?|parameters?)\b/i;
 
-/** The material ids in Patina's material list, so that a proposal can't name one that doesn't exist. */
-function materialIds(): string[] {
+/** The material ids in Patina's material list, so that requirements can't name one that doesn't exist. */
+export function materialIds(): string[] {
   const path = join(import.meta.dir, "../../../worker/src/Patina.Checks/Materials/materials.yaml");
   const content = Bun.YAML.parse(readFileSync(path, "utf8")) as { materials?: { id?: unknown }[] };
   const ids = (content.materials ?? []).map((material) => material.id).filter((id) => typeof id === "string");
@@ -324,6 +341,38 @@ export function createServer({ project, core }: ServerOptions): McpServer {
           const request = { voxelSizeMm: voxelSizeMm ?? DEFAULT_VOXEL_MM, parameters: { ...saved, ...parameters } };
           const result = await core.build(request, progress(context), context.mcpReq.signal);
           return describeBuild(result, saved, parameters ?? {});
+        } finally {
+          building = false;
+        }
+      }),
+  );
+
+  server.registerTool(
+    "check",
+    {
+      title: "Check against the requirements",
+      description:
+        "Builds the model and checks the part against the approved requirements.yaml: each requirement passes, fails, " +
+        "is inconclusive, or isn't checked yet because Patina has no check for it. Patina's code decides every " +
+        'outcome. Uses params.json, with "parameters" overriding it for this check only. Reports progress, and stops ' +
+        "if cancelled. It doesn't save or mark a version.",
+      inputSchema: z.object({
+        voxelSizeMm: z.number().positive().max(100).optional(),
+        parameters: z.record(z.string(), z.number()).optional(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ voxelSizeMm, parameters }, context) =>
+      answer(async () => {
+        if (building)
+          return reply(["Another build is still running. Wait for it to finish, or cancel it, and try again."], true);
+        building = true;
+        try {
+          const saved = await readParameters(project);
+          const request = { voxelSizeMm: voxelSizeMm ?? DEFAULT_VOXEL_MM, parameters: parameters ?? {} };
+          const result = await core.check(request, progress(context), context.mcpReq.signal);
+          if (!result.ok) return describeBuild(result, saved, parameters ?? {});
+          return describeCheck(result);
         } finally {
           building = false;
         }
@@ -519,6 +568,26 @@ function blamedSavedValues(message: string, saved: ParameterValues, overrides: P
   return Object.fromEntries(Object.entries(saved).filter(([name]) => !Object.hasOwn(overrides, name) && named(name)));
 }
 
+function describeCheck(result: Checked): CallToolResult {
+  const lines = [result.described, "", result.summary];
+  lines.push(`This is about the part built with ${result.voxelSizeMm} mm voxels, and no other.`);
+  if (result.log.trim()) lines.push("The model printed:", result.log.trimEnd());
+  const has = (outcome: Checked["outcomes"][number]) => result.outcomes.includes(outcome);
+  if (result.passed)
+    lines.push(
+      'Next: this saves nothing. Ask the user to save this version with "patina save", ideally at a smaller voxel size to confirm.',
+    );
+  else if (has("fail"))
+    lines.push("Next: change the model or parameters to fix what failed, using the numbers above, then check again.");
+  else if (has("inconclusive"))
+    lines.push(
+      "Next: check again with smaller voxels, as the explanation says, or change the model so the result is clear.",
+    );
+  else
+    lines.push("Next: tell the user which requirements Patina can't check yet. They need another way to confirm them.");
+  return reply(lines);
+}
+
 /** The next step for a failed build, which depends on why it failed. */
 function nextAfterFailure(result: BuildFailed, saved: ParameterValues, overrides: ParameterValues): string[] {
   if (result.kind === "compile") {
@@ -557,7 +626,7 @@ function describeBuild(
   if (result.log.trim()) lines.push("The model printed:", result.log.trimEnd());
   lines.push(
     NOT_CHECKED,
-    'Next: change the model or parameters and build again, or ask the user to save this version with "patina save".',
+    "Next: check it against the requirements with check, or change the model or parameters and build again.",
   );
   return reply(lines);
 }

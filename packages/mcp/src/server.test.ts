@@ -8,6 +8,7 @@ import { type CallToolResult, InMemoryTransport } from "@modelcontextprotocol/se
 import {
   type BuildRequest,
   type Built,
+  type Checked,
   type Core,
   createServer,
   type Estimated,
@@ -31,6 +32,15 @@ const AXIAL = {
   assumptions: "The load acts through the centre of the section.",
   source: "Mechanics of Materials, section 2.1",
   inputs: ["forceN", "areaMm2", "widthMm", "distanceMm"],
+};
+const CHECKED: Checked = {
+  ok: true,
+  voxelSizeMm: 0.5,
+  described: "✕ Fail          mass at most 120 g\n                It weighs 131.2 g.",
+  summary: "0 of 1 requirements passed: 1 failed.",
+  passed: false,
+  outcomes: ["fail"],
+  log: "",
 };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
@@ -66,6 +76,15 @@ class FakeCore implements Core {
 
   compare(_from: number, _to: number) {
     return this.compareResult();
+  }
+
+  checks: BuildRequest[] = [];
+  checkResult: () => Promise<Awaited<ReturnType<Core["check"]>>> = async () => CHECKED;
+
+  async check(request: BuildRequest, onStage: (stage: Stage) => void, _signal: AbortSignal) {
+    this.checks.push(request);
+    for (const stage of ["compile", "build", "measure"] as const) onStage(stage);
+    return this.checkResult();
   }
 
   estimates: { formula: string | undefined; inputs: Record<string, number> }[] = [];
@@ -122,13 +141,14 @@ async function addModel(text = MODEL, file = "Bracket.cs") {
 const readModel = (file = "Bracket.cs") => readFile(join(project, "model", file), "utf8");
 
 describe("the tool list", () => {
-  test("offers the eight tools that work today, each described", async () => {
+  test("offers all nine tools in the agent document, each described", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual([
       "read_docs",
       "propose_requirements",
       "write_model",
       "build",
+      "check",
       "set_params",
       "compare",
       "estimate",
@@ -153,6 +173,7 @@ describe("the tool list", () => {
       await call("propose_requirements", { text: approved, reason: "First list" }),
       await call("estimate", { formula: "AxialStress", inputs: { forceN: 1000 } }),
       await call("estimate"),
+      await call("check"),
     ];
     for (const { text } of replies) expect(text.split("\n").at(-1)).toStartWith("Next:");
   });
@@ -820,5 +841,80 @@ describe("render", () => {
     await expect(call).rejects.toThrow();
     await Bun.sleep(10);
     expect(core.renderSignals[0]?.aborted).toBe(true);
+  });
+});
+
+describe("check", () => {
+  beforeEach(() => addModel());
+
+  test("relays the worker's outcomes, says which voxel size, and what to do about a failure", async () => {
+    const { text, isError } = await call("check");
+    expect(isError).toBe(false);
+    expect(text).toStartWith("✕ Fail          mass at most 120 g");
+    expect(text).toContain("0 of 1 requirements passed: 1 failed.");
+    expect(text).toContain("This is about the part built with 0.5 mm voxels, and no other.");
+    expect(text).toContain("Next: change the model or parameters to fix what failed");
+  });
+
+  test("passes only this check's overrides, at 0.5 mm unless told otherwise, and reports progress", async () => {
+    await writeFile(join(project, "params.json"), JSON.stringify({ Thickness: 6 }));
+    const progress: unknown[] = [];
+    await client.callTool(
+      { name: "check", arguments: { voxelSizeMm: 0.25, parameters: { Width: 50 } } },
+      { onprogress: (it) => progress.push(it) },
+    );
+    expect(core.checks).toEqual([{ voxelSizeMm: 0.25, parameters: { Width: 50 } }]);
+    expect(progress).toHaveLength(3);
+  });
+
+  test("never claims more than the worker said", async () => {
+    core.checkResult = async () => ({
+      ...CHECKED,
+      passed: true,
+      outcomes: ["pass"],
+      summary: "The only requirement passed.",
+    });
+    const passed = await call("check");
+    expect(passed.text).toContain("this saves nothing");
+    core.checkResult = async () => ({
+      ...CHECKED,
+      outcomes: ["inconclusive"],
+      summary: "0 of 1 requirements passed: 1 inconclusive.",
+    });
+    expect((await call("check")).text).toContain("check again with smaller voxels");
+    core.checkResult = async () => ({
+      ...CHECKED,
+      outcomes: ["pass", "not_checked"],
+      summary: "1 of 2 requirements passed: 1 not checked.",
+    });
+    const partly = await call("check");
+    expect(partly.text).toContain("Patina can't check yet");
+    expect(partly.text).not.toContain("this saves nothing");
+  });
+
+  test("returns a failed build with the same advice as build", async () => {
+    core.checkResult = async () => ({
+      ok: false,
+      message: "Bracket.cs:3:5: CS1061: no Offsett",
+      kind: "compile",
+      codes: ["CS1061"],
+    });
+    const { text, isError } = await call("check");
+    expect(isError).toBe(true);
+    expect(text).toContain("Next: fix these lines with write_model");
+  });
+
+  test("shares the one-build-at-a-time rule with build", async () => {
+    let finish = () => {};
+    core.next = () =>
+      new Promise((resolve) => {
+        finish = () => resolve(built);
+      });
+    const first = call("build");
+    await Bun.sleep(10);
+    const second = await call("check");
+    expect(second.text).toContain("Another build is still running");
+    finish();
+    await first;
   });
 });
