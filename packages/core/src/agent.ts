@@ -76,9 +76,12 @@ export function beforeYouStart(agent: FoundAgent, project: string): string {
 export function terminalConversation(lines: Interface, write: (text: string) => void, end: () => void): Conversation {
   let turn: AbortController | undefined;
   let midLine = false;
+  // True after a prompt with no typed line after it, as when piped input has run out.
+  let afterPrompt = false;
   const say = (text: string) => {
-    if (midLine) write("\n");
+    if (midLine || afterPrompt) write("\n");
     midLine = false;
+    afterPrompt = false;
     write(`${text}\n`);
   };
   lines.on("SIGINT", () => {
@@ -94,6 +97,7 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
   let closed = false;
   let waiting: ((line: string | undefined) => void) | undefined;
   lines.on("line", (line) => {
+    afterPrompt = false;
     if (waiting) waiting(line);
     else queued.push(line);
   });
@@ -102,21 +106,29 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
     // A turn under way finishes, so that piped input that has all been read still gets its answers.
     waiting?.(undefined);
   });
-  /** A typed line, or undefined once the input has ended, by Ctrl-D or the end of a pipe. */
-  const ask = (prompt: string, signal?: AbortSignal) =>
+  /**
+   * A typed line, or undefined once the input has ended, by Ctrl-D or the end of a pipe. With `fresh`, in a terminal,
+   * only a line typed after the prompt counts, and earlier ones wait for the next message: an answer typed before the
+   * person saw the question would approve a step they never read. Piped input has no such timing, so it is all used.
+   */
+  const ask = (prompt: string, signal?: AbortSignal, fresh = false) =>
     new Promise<string | undefined>((resolve) => {
       if (!closed) {
         lines.setPrompt(prompt);
         lines.prompt();
+        afterPrompt = true;
       }
-      const line = queued.shift();
+      const line = fresh && lines.terminal ? undefined : queued.shift();
       if (line !== undefined || closed || signal?.aborted) return resolve(line);
       const done = (value: string | undefined) => {
         waiting = undefined;
         signal?.removeEventListener("abort", abort);
         resolve(value);
       };
-      const abort = () => done(undefined);
+      const abort = () => {
+        say("  (the question was withdrawn)");
+        done(undefined);
+      };
       signal?.addEventListener("abort", abort, { once: true });
       waiting = done;
     });
@@ -129,6 +141,8 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
     },
     show(event: AgentEvent) {
       if (event.type === "text") {
+        if (afterPrompt) write("\n");
+        afterPrompt = false;
         write(printable(event.text));
         midLine = !event.text.endsWith("\n");
       } else if (event.type === "tool") {
@@ -162,7 +176,7 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
           "  Anything else refuses.",
         ].join("\n"),
       );
-      const answer = await ask("choose> ", signal);
+      const answer = await ask("choose> ", signal, true);
       return answer === undefined ? undefined : permission.options[Number(answer.trim()) - 1]?.id;
     },
     turn() {

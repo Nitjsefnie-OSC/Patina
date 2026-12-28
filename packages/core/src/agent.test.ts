@@ -144,6 +144,52 @@ describe("patina agent", () => {
     expect(shown).toContain("echo: again");
   });
 
+  test("at a terminal, an answer typed before the question is shown doesn't answer it", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.resume();
+    const lines = createInterface({ input, output, terminal: true });
+    const conversation = terminalConversation(
+      lines,
+      () => {},
+      () => {},
+    );
+    conversation.turn();
+    input.write("1\r");
+    await Bun.sleep(20);
+    const permission = {
+      title: "Delete model/Bracket.cs",
+      options: [
+        { id: "yes", name: "Allow", kind: "allow_once" as const },
+        { id: "no", name: "Reject", kind: "reject_once" as const },
+      ],
+    };
+    const choosing = conversation.choose(permission, new AbortController().signal);
+    await Bun.sleep(20);
+    input.write("2\r");
+    expect(await choosing).toBe("no");
+    // The early line waits for the next message instead.
+    expect(await conversation.next()).toBe("1");
+    lines.close();
+  });
+
+  test("a stopped question takes no answer", async () => {
+    const lines = createInterface({ input: new PassThrough(), terminal: false });
+    const conversation = terminalConversation(
+      lines,
+      () => {},
+      () => {},
+    );
+    const stop = new AbortController();
+    const choosing = conversation.choose(
+      { title: "Run rm", options: [{ id: "yes", name: "Allow", kind: "allow_once" }] },
+      stop.signal,
+    );
+    stop.abort();
+    expect(await choosing).toBeUndefined();
+    lines.close();
+  });
+
   test("a second Ctrl-C ends a turn the agent won't stop", async () => {
     const lines = createInterface({ input: new PassThrough(), terminal: false });
     let ended = 0;

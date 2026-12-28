@@ -208,7 +208,8 @@ async function converse(
       };
       turn.addEventListener("abort", cancel, { once: true });
       try {
-        // Its result also comes through nextUpdate as a stop. Its error doesn't, so it is raced with the updates.
+        // Its result comes through nextUpdate as a stop, and the SDK rejects nextUpdate when it fails. The race only
+        // makes sure that a failed prompt can never leave the turn waiting.
         const prompting = session.prompt(text);
         const failed = prompting.then(() => new Promise<never>(() => {}));
         failed.catch(() => {});
