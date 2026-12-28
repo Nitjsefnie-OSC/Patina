@@ -39,7 +39,7 @@ A second **reviewer** prompt reads each finished design and looks for gaps: a mi
 | `write_model` | Creates or edits model code |
 | `build` | Compiles and voxelises, returning errors or measurements |
 | `render` | Returns images from chosen angles and section cuts, for models that accept images |
-| `check` | Runs named checks and returns values, limits and locations |
+| `check` | Runs the checks for every approved requirement and returns each outcome with its values. Locations on the part are planned |
 | `set_params` | Changes parameters without editing code |
 | `compare` | Reports differences between versions |
 

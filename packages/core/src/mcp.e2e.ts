@@ -95,15 +95,19 @@ test("render draws the part from the latest build as PNG images", async () => {
 }, 60_000);
 
 test.if(process.platform === "darwin")(
-  "build then render the example bracket",
+  "build, render and check the example bracket",
   async () => {
     const built = await call("build");
     expect(text(built)).toContain("Built Bracket.cs");
     const drawn = await call("render");
     expect(drawn.content.filter((it) => it.type === "image")).toHaveLength(1);
-    await writeFile(join(folder, "requirements.yaml"), "requirements:\n  - { check: single_body }\n");
+    await writeFile(
+      join(folder, "requirements.yaml"),
+      "requirements:\n  - { check: size, max: [70, 50, 70], unit: mm }\n",
+    );
     const checked = await call("check");
     expect(text(checked)).toContain("This is about the part built with 0.5 mm voxels");
+    expect(text(checked)).toMatch(/✓ Pass\s+size/);
   },
   240_000,
 );

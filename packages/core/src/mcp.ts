@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { type Core, createServer, serveStdio } from "@patina/mcp";
 import { explain, runBuild, UsageError } from "./build.ts";
 import { readLimits } from "./project.ts";
-import { allPassed, describeResults, summarise } from "./requirements.ts";
+import { describeResults, requirementsFrom, summarise } from "./requirements.ts";
 import { describeComparison } from "./version-commands.ts";
 import { compareVersions, ProjectVersions } from "./versions.ts";
 import { GeometryWorker, PatinaError } from "./worker.ts";
@@ -42,6 +42,29 @@ async function refuseLink(path: string) {
   }
 }
 
+/**
+ * Why there is nothing to check, in words for an agent, which may not change the requirements. Undefined when the
+ * approved file has requirements to check.
+ */
+async function requirementsProblem(project: string): Promise<string | undefined> {
+  const path = join(project, "requirements.yaml");
+  try {
+    await refuseLink(path);
+    const text = await readFile(path, "utf8").catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+      throw error;
+    });
+    if (requirementsFrom(text, path) === undefined)
+      return "There are no approved requirements, so there is nothing to check.";
+  } catch (error) {
+    if (!(error instanceof PatinaError)) throw error;
+    if (error.message.includes("is a link")) return error.message;
+    const [, ...errors] = error.message.split("\n");
+    return ["The approved requirements.yaml has a mistake, so nothing was checked.", ...errors].join("\n");
+  }
+  return undefined;
+}
+
 /** What estimate and render need from the geometry worker. */
 export type FormulaWorker = Pick<GeometryWorker, "estimate" | "render" | "close">;
 
@@ -71,6 +94,8 @@ export function projectCore(
   const versions = new ProjectVersions(project);
   return {
     async check({ voxelSizeMm, parameters }, onStage, signal) {
+      const refused = await requirementsProblem(project);
+      if (refused) return { ok: false, message: refused, kind: "requirements", codes: [] };
       let modelPath = "The model";
       try {
         modelPath = (await versions.currentModel()).path;
@@ -81,7 +106,6 @@ export function projectCore(
           voxelSizeMm: result.voxelSizeMm,
           described: describeResults(result.checks),
           summary: summarise(result.checks),
-          passed: allPassed(result.checks),
           outcomes: result.checks.map((it) => it.outcome),
           log: result.log,
         };

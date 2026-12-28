@@ -263,7 +263,7 @@ describe("checks for the MCP tools", () => {
       return { ...built, result: { ...built.result, checks: [result] } };
     };
     const result = await projectCore(folder, checking).check(request, (it) => stages.push(it), live());
-    expect(result).toMatchObject({ ok: true, voxelSizeMm: 0.5, passed: false, outcomes: ["fail"] });
+    expect(result).toMatchObject({ ok: true, voxelSizeMm: 0.5, outcomes: ["fail"] });
     if (!result.ok) throw new Error(result.message);
     expect(result.described).toContain("It weighs 131.2 g");
     expect(result.summary).toBe("0 of 1 requirements passed: 1 failed.");
@@ -272,9 +272,63 @@ describe("checks for the MCP tools", () => {
     expect(existsSync(join(folder, LAST_BUILD))).toBe(false);
   });
 
-  test("check says there is nothing to check without requirements", async () => {
+  test("check says there is nothing to check without requirements, as a requirements problem", async () => {
+    const seen: BuildParams[] = [];
+    const result = await projectCore(folder, fakeBuild(seen)).check(request, () => {}, live());
+    expect(result).toEqual({
+      ok: false,
+      message: "There are no approved requirements, so there is nothing to check.",
+      kind: "requirements",
+      codes: [],
+    });
+    await writeFile(join(folder, "requirements.yaml"), "# nothing yet\n");
+    expect(await projectCore(folder, fakeBuild(seen)).check(request, () => {}, live())).toMatchObject({
+      kind: "requirements",
+    });
+    expect(seen).toEqual([]);
+  });
+
+  test("check names the mistake in the approved file, without telling the agent to correct it", async () => {
+    await writeFile(join(folder, "requirements.yaml"), "requirements:\n  - { check: mass, max: 120 }\n");
     const result = await projectCore(folder, fakeBuild()).check(request, () => {}, live());
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("nothing to check") });
+    expect(result).toMatchObject({ ok: false, kind: "requirements" });
+    if (result.ok) throw new Error("It should have failed.");
+    expect(result.message).toStartWith("The approved requirements.yaml has a mistake, so nothing was checked.");
+    expect(result.message).toContain("requirements.yaml:2");
+    expect(result.message).not.toContain("Correct it");
+  });
+
+  test("check refuses a requirements file that is a link", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
+    try {
+      await writeFile(join(outside, "r.yaml"), mass);
+      await symlink(join(outside, "r.yaml"), join(folder, "requirements.yaml"));
+      const result = await projectCore(folder, fakeBuild()).check(request, () => {}, live());
+      expect(result).toMatchObject({ ok: false, kind: "requirements", message: expect.stringContaining("is a link") });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("check reports a cancel instead of results", async () => {
+    await writeFile(join(folder, "requirements.yaml"), mass);
+    const controller = new AbortController();
+    const cancelling: typeof runBuild = async (params, signal, onStage) => {
+      const built = await fakeBuild()(params, signal, onStage);
+      controller.abort();
+      const checks = (params.requirements?.list ?? []).map((requirement) => ({
+        requirement,
+        outcome: "pass" as const,
+        values: [0.1],
+        unit: "kg",
+        explanation: "",
+        method: "volume × density",
+        voxelSizeMm: params.voxelSizeMm,
+      }));
+      return { ...built, result: { ...built.result, checks } };
+    };
+    const result = await projectCore(folder, cancelling).check(request, () => {}, controller.signal);
+    expect(result).toMatchObject({ ok: false, message: "The check was cancelled." });
   });
 
   test("check passes on a compile error with its hints", async () => {

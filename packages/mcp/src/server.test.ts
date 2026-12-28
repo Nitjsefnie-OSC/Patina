@@ -38,7 +38,6 @@ const CHECKED: Checked = {
   voxelSizeMm: 0.5,
   described: "✕ Fail          mass at most 120 g\n                It weighs 131.2 g.",
   summary: "0 of 1 requirements passed: 1 failed.",
-  passed: false,
   outcomes: ["fail"],
   log: "",
 };
@@ -868,28 +867,36 @@ describe("check", () => {
   });
 
   test("never claims more than the worker said", async () => {
-    core.checkResult = async () => ({
-      ...CHECKED,
-      passed: true,
-      outcomes: ["pass"],
-      summary: "The only requirement passed.",
-    });
-    const passed = await call("check");
-    expect(passed.text).toContain("this saves nothing");
-    core.checkResult = async () => ({
-      ...CHECKED,
-      outcomes: ["inconclusive"],
-      summary: "0 of 1 requirements passed: 1 inconclusive.",
-    });
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["pass"], summary: "The only requirement passed." });
+    expect((await call("check")).text).toContain("this saves nothing");
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["inconclusive"], summary: "1 inconclusive." });
     expect((await call("check")).text).toContain("check again with smaller voxels");
-    core.checkResult = async () => ({
-      ...CHECKED,
-      outcomes: ["pass", "not_checked"],
-      summary: "1 of 2 requirements passed: 1 not checked.",
-    });
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["pass", "not_checked"], summary: "1 not checked." });
     const partly = await call("check");
     expect(partly.text).toContain("Patina can't check yet");
     expect(partly.text).not.toContain("this saves nothing");
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["fail", "not_checked"] });
+    const mixed = await call("check");
+    expect(mixed.text).toContain("fix what failed");
+    expect(mixed.text).toContain("Also tell the user which requirements Patina can't check yet.");
+    core.checkResult = async () => ({ ...CHECKED, outcomes: [] });
+    const empty = await call("check");
+    expect(empty.text).toContain("there was nothing to check");
+    expect(empty.text).not.toContain("this saves nothing");
+  });
+
+  test("tells the agent to propose requirements, not edit them, when there are none to check", async () => {
+    core.checkResult = async () => ({
+      ok: false,
+      message: "There are no approved requirements, so there is nothing to check.",
+      kind: "requirements",
+      codes: [],
+    });
+    const { text, isError } = await call("check");
+    expect(isError).toBe(true);
+    expect(text).toContain("propose_requirements");
+    expect(text).toContain("Don't edit requirements.yaml yourself");
+    expect(text).not.toContain("change the model");
   });
 
   test("returns a failed build with the same advice as build", async () => {

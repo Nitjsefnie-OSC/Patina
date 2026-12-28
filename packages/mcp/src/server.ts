@@ -32,7 +32,7 @@ export type Built = {
  * `message` already says what went wrong, with any compile errors and their hints. `kind` is the worker's reason, such
  * as "compile" or "invalid_parameter", and `codes` the compile error codes, such as "CS1061" or "PATINA006".
  */
-export type BuildFailed = { ok: false; message: string; kind?: FailureKind; codes: string[] };
+export type BuildFailed = { ok: false; message: string; kind?: FailureKind | "requirements"; codes: string[] };
 
 /** Why the worker refused a build. The same names as FailureKind in packages/protocol. */
 export type FailureKind =
@@ -67,14 +67,13 @@ export interface Core {
   render(request: RenderRequest, signal: AbortSignal): Promise<Rendered | Refused>;
 }
 
-/** What the worker found, already written out. `passed` is true only when every requirement passed. */
+/** What the worker found, already written out. Only "pass" in `outcomes` means a requirement is met. */
 export type Checked = {
   ok: true;
   voxelSizeMm: number;
   /** One entry per requirement, with its outcome, values and what to do. */
   described: string;
   summary: string;
-  passed: boolean;
   outcomes: ("pass" | "fail" | "inconclusive" | "not_checked")[];
   log: string;
 };
@@ -573,23 +572,33 @@ function describeCheck(result: Checked): CallToolResult {
   lines.push(`This is about the part built with ${result.voxelSizeMm} mm voxels, and no other.`);
   if (result.log.trim()) lines.push("The model printed:", result.log.trimEnd());
   const has = (outcome: Checked["outcomes"][number]) => result.outcomes.includes(outcome);
-  if (result.passed)
+  // Worked out here from the worker's outcomes, so that nothing passes unless every requirement did.
+  const passed = result.outcomes.length > 0 && result.outcomes.every((outcome) => outcome === "pass");
+  const unchecked = has("not_checked") ? " Also tell the user which requirements Patina can't check yet." : "";
+  if (passed)
     lines.push(
       'Next: this saves nothing. Ask the user to save this version with "patina save", ideally at a smaller voxel size to confirm.',
     );
   else if (has("fail"))
-    lines.push("Next: change the model or parameters to fix what failed, using the numbers above, then check again.");
+    lines.push(
+      `Next: change the model or parameters to fix what failed, using the numbers above, then check again.${unchecked}`,
+    );
   else if (has("inconclusive"))
     lines.push(
-      "Next: check again with smaller voxels, as the explanation says, or change the model so the result is clear.",
+      `Next: check again with smaller voxels, as the explanation says, or change the model so the result is clear.${unchecked}`,
     );
-  else
+  else if (has("not_checked"))
     lines.push("Next: tell the user which requirements Patina can't check yet. They need another way to confirm them.");
+  else lines.push("Next: there was nothing to check. Ask the user what the part has to meet.");
   return reply(lines);
 }
 
 /** The next step for a failed build, which depends on why it failed. */
 function nextAfterFailure(result: BuildFailed, saved: ParameterValues, overrides: ParameterValues): string[] {
+  if (result.kind === "requirements")
+    return [
+      "Next: suggest requirements with propose_requirements and ask the user to approve them. Don't edit requirements.yaml yourself: only the user can change it.",
+    ];
   if (result.kind === "compile") {
     if (result.codes.includes("PATINA006"))
       return ['Next: use only what a model may use, which read_docs "template" lists. Then build again.'];
