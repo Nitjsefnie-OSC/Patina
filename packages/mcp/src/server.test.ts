@@ -41,6 +41,7 @@ const CHECKED: Checked = {
   voxelSizeMm: 0.5,
   described: "✕ Fail          mass at most 120 g\n                It weighs 131.2 g.",
   summary: "0 of 1 requirements passed: 1 failed.",
+  notes: [],
   outcomes: ["fail"],
   notCovered: [],
   log: "",
@@ -84,9 +85,13 @@ class FakeCore implements Core {
   checks: BuildRequest[] = [];
   checkResult: () => Promise<Awaited<ReturnType<Core["check"]>>> = async () => CHECKED;
 
-  async check(request: BuildRequest, onStage: (stage: Stage) => void, _signal: AbortSignal) {
+  /** The voxel sizes that a check builds with after the first. */
+  finer: number[] = [];
+
+  async check(request: BuildRequest, onStage: (stage: Stage, voxelSizeMm: number) => void, _signal: AbortSignal) {
     this.checks.push(request);
-    for (const stage of ["compile", "build", "measure"] as const) onStage(stage);
+    for (const size of [request.voxelSizeMm, ...this.finer])
+      for (const stage of ["compile", "build", "measure"] as const) onStage(stage, size);
     return this.checkResult();
   }
 
@@ -1172,8 +1177,6 @@ describe("check", () => {
     const fine = (await call("check", { voxelSizeMm: 0.25 })).text;
     expect(fine).toContain('save this version with "patina save --voxel 0.25"');
     expect(fine).not.toContain("can't pass a version");
-    core.checkResult = async () => ({ ...CHECKED, outcomes: ["inconclusive"], summary: "1 inconclusive." });
-    expect((await call("check")).text).toContain("check again with smaller voxels");
     core.checkResult = async () => ({ ...CHECKED, outcomes: ["pass", "not_checked"], summary: "1 not checked." });
     const partly = await call("check");
     expect(partly.text).toContain("Patina can't check yet");
@@ -1186,6 +1189,58 @@ describe("check", () => {
     const empty = await call("check");
     expect(empty.text).toContain("there was nothing to check");
     expect(empty.text).not.toContain("saves nothing");
+  });
+
+  test("progress only goes up when Patina builds again, and says with which voxels", async () => {
+    core.finer = [0.25, 0.125];
+    const progress: { progress: number; total?: number; message?: string }[] = [];
+    await client.callTool({ name: "check", arguments: {} }, { onprogress: (it) => progress.push(it) });
+    expect(progress.map((it) => it.progress)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const it of progress) expect(it.progress).toBeLessThan(it.total ?? 0);
+    expect(progress[2]?.message).toBe("Measuring…");
+    expect(progress[3]?.message).toBe("Compiling again with 0.25 mm voxels…");
+    expect(progress[7]?.message).toBe("Building again with 0.125 mm voxels…");
+  });
+
+  test.each([
+    ["rebuilds", "check once more with voxelSizeMm 0.125, which is slower"],
+    ["time", "check once with voxelSizeMm 0.125, which then has the whole time limit to itself"],
+    ["memory", "Don't check again with voxelSizeMm 0.125 before that"],
+    ["failed", "correct what went wrong with voxelSizeMm 0.125"],
+  ] as const)(
+    "an inconclusive result after Patina stopped because of %s gets advice that fits",
+    async (why, advice) => {
+      const note = "Patina has no results for 0.125 mm voxels.";
+      const stopped = { why, voxelSizeMm: 0.125 };
+      core.checkResult = async () => ({ ...CHECKED, outcomes: ["inconclusive"], notes: [note], stopped });
+      const { text } = await call("check");
+      expect(text).toContain(note);
+      expect(text).toContain(advice);
+      expect(text).not.toContain("Smaller voxels wouldn't settle it");
+      // Another result may be inconclusive for a reason of its own, such as a missing material.
+      expect(text).toContain("do what the explanation of each inconclusive result says");
+      if (why === "time" || why === "memory") expect(text).toContain("ask the user whether to raise");
+    },
+  );
+
+  test.each(["rebuilds", "time"] as const)("offers a finer check only once after %s", async (why) => {
+    const stopped = { why, voxelSizeMm: 0.03 };
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["inconclusive"], stopped });
+    expect((await call("check", { voxelSizeMm: 0.25 })).text).toContain("with voxelSizeMm 0.03, which");
+    expect((await call("check", { voxelSizeMm: 0.125 })).text).not.toContain("with voxelSizeMm 0.03, which");
+  });
+
+  test("doesn't suggest smaller voxels when they can't settle the result, as for a sharp edge", async () => {
+    core.checkResult = async () => ({ ...CHECKED, outcomes: ["inconclusive", "not_checked"] });
+    const { text } = await call("check");
+    expect(text).toContain("Smaller voxels wouldn't settle it");
+    expect(text).toContain("Also tell the user which requirements Patina can't check yet.");
+  });
+
+  // "--voxel" is exact, so a coarser size could leave the saved version inconclusive again.
+  test("suggests saving at the voxel size that passed", async () => {
+    core.checkResult = async () => ({ ...CHECKED, voxelSizeMm: 0.125, outcomes: ["pass"] });
+    expect((await call("check")).text).toContain("patina save --voxel 0.125");
   });
 
   test("repeats what no check covers, also when everything passed", async () => {
