@@ -10,6 +10,8 @@ This file is for agents working **on** Patina. For the design agent **inside** P
 
 `packages/core` also saves, lists, compares, restores and rebuilds versions of a project, in `versions.ts`. `worker/src/Patina.Checks` also has the mass, size, single body, minimum wall and minimum gap checks, in `PartChecks.cs`. `RequirementChecks.cs` in `Patina.Worker` runs them during a build, on the same part that is saved, for `patina check` and `patina save`. A check that isn't listed there is reported as `not_checked`. The overhang and trapped powder checks in `PartChecks.cs` aren't listed there yet, and neither are the default limits for metal printing, in `Printing/`.
 
+`Patina.Sdk` has the first building block for models, `GyroidBlock`.
+
 ## Read before you start
 
 | Working on | Read |
