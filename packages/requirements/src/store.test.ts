@@ -273,4 +273,17 @@ describe("whether requirements.yaml is approved", () => {
     await writeFile(join(folder, historyFile), "{ not json\n", { flag: "a" });
     await expect(store.approvalState()).rejects.toThrow(`${historyFile} is damaged at line 2`);
   });
+
+  test("a history line that is valid JSON but not a record is damaged too", async () => {
+    for (const line of [
+      "null",
+      "[]",
+      '{"decision":"approved"}',
+      '{"decision":"approved","afterHash":"x","beforeHash":"","changes":[]}',
+    ]) {
+      await rm(join(folder, historyFile));
+      await writeFile(join(folder, historyFile), `${line}\n`);
+      await expect(store.approvalState()).rejects.toThrow(`${historyFile} is damaged at line 1`);
+    }
+  });
 });

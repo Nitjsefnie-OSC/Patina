@@ -84,6 +84,8 @@ describe("the verdict", () => {
       [[result("pass"), result("not_checked")], 0.25, true, "It didn't pass."],
       [[result("fail")], 0.25, true, "It didn't pass."],
       [[], 0.25, true, "There are no requirements"],
+      // A result from a coarser build doesn't count, whatever the save asked for.
+      [[result("pass", 0.5)], 0.25, true, "only a check at 0.25 mm or finer"],
     ];
     for (const [results, voxel, approved, reason] of cases) {
       const verdict = verdictOf(results, voxel, approved);

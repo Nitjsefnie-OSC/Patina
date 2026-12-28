@@ -133,7 +133,7 @@ export async function runVersionCommand(command: Command, args: string[]): Promi
     switch (command) {
       case "check": {
         modelPath = (await project.currentModel()).path;
-        const { checks } = await interruptible((signal) =>
+        const { checks, requirementsSha256 } = await interruptible((signal) =>
           project.check(options, (params) => runBuild(params, signal)),
         );
         console.log(printable(describeResults(checks)));
@@ -141,7 +141,9 @@ export async function runVersionCommand(command: Command, args: string[]): Promi
           `\n${summarise(checks)} This is about the part built with ${options.voxelSizeMm} mm voxels, and no other.`,
         );
         // A pass against requirements nobody approved here is doubtful, so it isn't reported as a success.
-        const unapproved = (await approvalOf(options.project)).state === "unapproved";
+        // Of the very text that was checked, so a file swapped during the build can't count as approved.
+        const state = await approvalOf(options.project);
+        const unapproved = state.state !== "approved" || state.hash !== requirementsSha256;
         if (unapproved)
           console.log(
             "\nrequirements.yaml has changed since it was last approved in Patina, or was never approved, so no " +

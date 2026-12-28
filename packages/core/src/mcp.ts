@@ -130,6 +130,10 @@ async function refuseLink(path: string) {
  * Why there is nothing to check, in words for an agent, which may not change the requirements. Undefined when the
  * approved file has requirements to check.
  */
+const UNAPPROVED =
+  "requirements.yaml has changed since the user last approved it in Patina, or was never approved, so nothing was " +
+  "checked. A check against requirements that nobody approved could pass a part that doesn't meet them.";
+
 async function requirementsProblem(
   project: string,
 ): Promise<string | { message: string; kind: "unapproved" } | undefined> {
@@ -141,13 +145,12 @@ async function requirementsProblem(
     const state = await approvalOf(project);
     if (state.state === "unapproved")
       return {
-        message:
-          "requirements.yaml has changed since the user last approved it in Patina, or was never approved, so " +
-          "nothing was checked. A check against requirements that nobody approved could pass a part that doesn't meet them.",
+        message: UNAPPROVED,
         kind: "unapproved",
       };
   } catch (error) {
-    if (error instanceof PatinaError) return error.message;
+    // A damaged history is the user's to repair, so it isn't a reason to propose new requirements.
+    if (error instanceof PatinaError) return { message: error.message, kind: "unapproved" };
     throw error;
   }
   try {
@@ -209,6 +212,10 @@ export function projectCore(
           return built;
         });
         if (signal.aborted) throw new PatinaError({ message: "The check was cancelled." });
+        // The file may have changed after it was found approved. Only the text that was checked counts.
+        const after = await approvalOf(project);
+        if (after.state !== "approved" || after.hash !== result.requirementsSha256)
+          return { ok: false, message: UNAPPROVED, kind: "unapproved", codes: [] };
         return {
           ok: true,
           voxelSizeMm: result.voxelSizeMm,

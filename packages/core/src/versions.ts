@@ -233,11 +233,14 @@ export class ProjectVersions {
     return text && { text, toCheck: requirementsFrom(text.toString("utf8"), path) };
   }
 
-  /** Builds the current model and checks it against requirements.yaml. Keeps nothing, so there are no files to point to. */
+  /**
+   * Builds the current model and checks it against requirements.yaml. Keeps nothing, so there are no files to point to.
+   * `requirementsSha256` is of the text that was checked, so a caller can tell whether that text was approved.
+   */
   async check(
     options: { voxelSizeMm: number; parameters?: Parameters },
     build: RunBuild,
-  ): Promise<Omit<BuildResult, "stlPath" | "vdbPath">> {
+  ): Promise<Omit<BuildResult, "stlPath" | "vdbPath"> & { requirementsSha256: string }> {
     await this.#refuseLinks();
     const model = await this.currentModel();
     const chosen = { ...(await this.currentParameters()), ...options.parameters };
@@ -253,7 +256,10 @@ export class ProjectVersions {
       chosen,
       options.voxelSizeMm,
       build,
-      async ({ result: { stlPath: _, vdbPath: __, ...rest } }) => rest,
+      async ({ result: { stlPath: _, vdbPath: __, ...rest } }) => ({
+        ...rest,
+        requirementsSha256: sha256(requirements.text),
+      }),
       requirements.toCheck,
     );
   }

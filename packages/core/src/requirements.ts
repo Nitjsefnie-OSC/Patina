@@ -37,7 +37,8 @@ export function verdictOf(results: RequirementResult[], voxelSizeMm: number, app
         "requirements.yaml wasn't approved in Patina, so the version can't pass. Approve it with \"patina review\".",
     };
   if (!allPassed(results)) return { passed: false, reason: `It didn't pass. ${summarise(results)}` };
-  if (!(voxelSizeMm <= FINE_VOXEL_MM))
+  // Each result's own voxel size counts too, so a result from a coarser build can't stand in for a fine one.
+  if (!(voxelSizeMm <= FINE_VOXEL_MM) || results.some((it) => !(it.voxelSizeMm <= FINE_VOXEL_MM)))
     return {
       passed: false,
       reason:

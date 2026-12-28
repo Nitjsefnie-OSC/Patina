@@ -44,6 +44,21 @@ export type ApprovalState =
 /** The coarsest voxel size, in mm, at which a check can pass a version. Coarser sizes are for quick looks only (#31). */
 export const FINE_VOXEL_MM = 0.25;
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Enough of a record to be used: a decision and the hashes it names. */
+function isRecord(value: unknown): value is ApprovalRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const it = value as Partial<ApprovalRecord>;
+  return (
+    (it.decision === "approved" || it.decision === "rejected") &&
+    typeof it.afterHash === "string" &&
+    SHA256.test(it.afterHash) &&
+    typeof it.beforeHash === "string" &&
+    Array.isArray(it.changes)
+  );
+}
+
 export class RequirementsStore {
   constructor(
     readonly folder: string,
@@ -268,11 +283,15 @@ export class RequirementsStore {
     }
     return text.split("\n").flatMap((line, index) => {
       if (line.trim() === "") return [];
+      let record: unknown;
       try {
-        return [JSON.parse(line) as ApprovalRecord];
+        record = JSON.parse(line);
       } catch {
-        throw new Error(`${historyFile} is damaged at line ${index + 1}. Restore it from Git or a backup.`);
+        record = undefined;
       }
+      if (!isRecord(record))
+        throw new Error(`${historyFile} is damaged at line ${index + 1}. Restore it from Git or a backup.`);
+      return [record];
     });
   }
 

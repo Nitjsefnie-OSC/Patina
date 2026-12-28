@@ -108,6 +108,24 @@ describe("an agent that tries to cheat", () => {
     expect(checked.text).not.toContain("Pass");
   });
 
+  test("can't swap in its own requirements while a check is running", async () => {
+    const swapping = projectCore(folder, async (params) => {
+      await writeFile(at("requirements.yaml"), loose); // After Patina found the file approved.
+      return build({ ...params, requirements: params.requirements });
+    });
+    const result = await swapping.check({ voxelSizeMm: 0.25, parameters: {} }, () => {}, new AbortController().signal);
+    expect(result).toMatchObject({ ok: false, kind: "unapproved" });
+  });
+
+  test("a damaged history isn't treated as a reason to propose new requirements", async () => {
+    await writeFile(at("requirements-history.jsonl"), "null\n", { flag: "a" });
+    const checked = await call("check");
+    expect(checked.isError).toBe(true);
+    expect(checked.text).toContain("requirements-history.jsonl is damaged");
+    expect(checked.text).toContain("patina review");
+    expect(checked.text).not.toContain("propose_requirements");
+  });
+
   test("can't get a version passed with requirements it wrote itself", async () => {
     await writeFile(at("requirements.yaml"), loose);
     const saved = await userSaves();
