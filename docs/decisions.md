@@ -25,6 +25,7 @@
 | 19 | Use .NET 10 | .NET 9 support ended on 10 November 2026. .NET 10 is supported until November 2028 |
 | 20 | Build the subscription routes without waiting for replies from Anthropic and OpenAI | Both follow the published documentation. We change course if an answer requires it |
 | 21 | Suggested print limits cover metal powder bed fusion only, and users can change them | That is the focus for now. See [default limits](verification.md#default-limits) |
+| 22 | The fine voxel size is 0.25 mm. A version passes only when every approved requirement passes at that size or finer, and this is recorded in its results | Chosen by the maintainer. It is the finest size the documents measure, and the example bracket built in 1.0 s at it. Coarser sizes are for quick looks. See [passing a version](verification.md#passing-a-version) (#31) |
 
 ## Proposed
 

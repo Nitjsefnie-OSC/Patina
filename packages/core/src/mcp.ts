@@ -8,12 +8,13 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Core, createServer, type DrawnPart, serveStdio } from "@patina/mcp";
 import type { BuildResult } from "@patina/protocol";
+import { RequirementsStore } from "@patina/requirements";
 import { z } from "zod";
 import { explain, runBuild, UsageError } from "./build.ts";
 import { readLimits } from "./project.ts";
 import { describeResults, requirementsFrom, summarise } from "./requirements.ts";
 import { describeComparison } from "./version-commands.ts";
-import { compareVersions, ProjectVersions } from "./versions.ts";
+import { approvalOf, compareVersions, ProjectVersions } from "./versions.ts";
 import { GeometryWorker, PatinaError } from "./worker.ts";
 
 export const MCP_USAGE = `       patina mcp [--project <folder>]  Serve Patina's tools to an agent such as Claude Code, over MCP`;
@@ -129,10 +130,27 @@ async function refuseLink(path: string) {
  * Why there is nothing to check, in words for an agent, which may not change the requirements. Undefined when the
  * approved file has requirements to check.
  */
-async function requirementsProblem(project: string): Promise<string | undefined> {
+async function requirementsProblem(
+  project: string,
+): Promise<string | { message: string; kind: "unapproved" } | undefined> {
   const path = join(project, "requirements.yaml");
+  const store = new RequirementsStore(project);
+  const link = await store.linkProblem();
+  if (link) return `${link.problem} ${link.fix}`;
   try {
-    await refuseLink(path);
+    const state = await approvalOf(project);
+    if (state.state === "unapproved")
+      return {
+        message:
+          "requirements.yaml has changed since the user last approved it in Patina, or was never approved, so " +
+          "nothing was checked. A check against requirements that nobody approved could pass a part that doesn't meet them.",
+        kind: "unapproved",
+      };
+  } catch (error) {
+    if (error instanceof PatinaError) return error.message;
+    throw error;
+  }
+  try {
     const text = await readFile(path, "utf8").catch((error) => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
       throw error;
@@ -141,7 +159,6 @@ async function requirementsProblem(project: string): Promise<string | undefined>
       return "There are no approved requirements, so there is nothing to check.";
   } catch (error) {
     if (!(error instanceof PatinaError)) throw error;
-    if (error.message.includes("is a link")) return error.message;
     const [, ...errors] = error.message.split("\n");
     return ["The approved requirements.yaml has a mistake, so nothing was checked.", ...errors].join("\n");
   }
@@ -178,7 +195,8 @@ export function projectCore(
   return {
     async check({ voxelSizeMm, parameters }, onStage, signal) {
       const refused = await requirementsProblem(project);
-      if (refused) return { ok: false, message: refused, kind: "requirements", codes: [] };
+      if (typeof refused === "string") return { ok: false, message: refused, kind: "requirements", codes: [] };
+      if (refused) return { ok: false, ...refused, codes: [] };
       let modelPath = "The model";
       try {
         modelPath = (await versions.currentModel()).path;
