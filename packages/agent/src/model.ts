@@ -1,0 +1,33 @@
+// What the loop needs from an AI model. Each provider gets an adapter to this, so the loop doesn't depend on one.
+
+/** A tool the model asked to run, with its own id so that the result can be matched to it. */
+export type ToolCall = { id: string; name: string; input: Record<string, unknown> };
+
+export type Image = { mediaType: string; base64: string };
+
+export type Message =
+  /** `fromPatina` marks a note that Patina added, such as why the loop stopped, so it isn't shown as the user's. */
+  | { role: "user"; text: string; fromPatina?: boolean }
+  | { role: "assistant"; text: string; toolCalls: ToolCall[] }
+  | { role: "tool"; callId: string; name: string; text: string; isError: boolean; images: Image[] };
+
+/** A tool as the model sees it: the MCP tool's name, description and input schema. */
+export type ToolSpec = { name: string; description: string; inputSchema: Record<string, unknown> };
+
+export type Usage = { inputTokens: number; outputTokens: number };
+
+export type Request = {
+  system: string;
+  messages: Message[];
+  /** Empty when the model must answer in words only. */
+  tools: ToolSpec[];
+  signal: AbortSignal;
+};
+
+export type Reply = { text: string; toolCalls: ToolCall[]; usage: Usage };
+
+export interface Model {
+  /** Such as "ollama/qwen3", for the session record. Never a key. */
+  readonly name: string;
+  generate(request: Request): Promise<Reply>;
+}
