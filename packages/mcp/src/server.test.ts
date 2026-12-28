@@ -156,6 +156,15 @@ describe("the tool list", () => {
     for (const tool of tools) expect(tool.description?.length).toBeGreaterThan(40);
   });
 
+  test("marks read-only only the tools that write nothing", async () => {
+    const { tools } = await client.listTools();
+    const readOnly = tools.filter((tool) => tool.annotations?.readOnlyHint).map((tool) => tool.name);
+    // build and check keep the part for render, so neither is read-only.
+    expect(readOnly).not.toContain("build");
+    expect(readOnly).not.toContain("check");
+    expect(readOnly).toContain("render");
+  });
+
   test("has no tool that approves requirements or marks a design as passed", async () => {
     const { tools } = await client.listTools();
     for (const tool of tools) expect(tool.name).not.toMatch(/approve|pass|accept/);
@@ -785,14 +794,14 @@ describe("render", () => {
       sizeMm: [40, 30, 4.5],
       parameters: [{ name: "Plate", value: 4.5 }],
     };
-    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedSince: [] } });
+    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedFrom: [] } });
     const fresh = await call("render");
     expect(fresh.text).toStartWith(
       "This is the part from the last check, at 0.5 mm voxels: 40.0 × 30.0 × 4.5 mm, Plate=4.5.",
     );
-    expect(fresh.text).not.toContain("out of date");
-    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedSince: ["params.json"] } });
-    expect((await call("render")).text).toContain("It is out of date: params.json changed since.");
+    expect(fresh.text).not.toContain("current part");
+    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedFrom: ["params.json"] } });
+    expect((await call("render")).text).toContain("It may not be the current part: params.json no longer matches it.");
     core.renderResult = async () => ({ ok: true, images: [] });
     expect((await call("render")).text).toStartWith("Patina has no record of which build made this part");
   });

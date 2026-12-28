@@ -114,8 +114,8 @@ export type DrawnPart = {
   voxelSizeMm: number;
   sizeMm: number[];
   parameters: { name: string; value: number }[];
-  /** Such as "the model" or "params.json". Empty when the drawing is up to date. */
-  changedSince: string[];
+  /** What no longer matches the part, such as "the model" or "params.json". Empty when it is up to date. */
+  changedFrom: string[];
 };
 export type Rendered = {
   ok: true;
@@ -374,7 +374,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
         voxelSizeMm: z.number().positive().max(100).optional(),
         parameters: z.record(z.string(), z.number()).optional(),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ voxelSizeMm, parameters }, context) =>
       answer(async () => {
@@ -557,9 +557,9 @@ function describePart(part: DrawnPart | undefined): string {
   const lines = [
     `This is the part from the last ${part.from}, at ${part.voxelSizeMm} mm voxels: ${size} mm${values ? `, ${values}` : ""}.`,
   ];
-  if (part.changedSince.length)
+  if (part.changedFrom.length)
     lines.push(
-      `It is out of date: ${part.changedSince.join(" and ")} changed since. Build or check again to draw the current part.`,
+      `It may not be the current part: ${part.changedFrom.join(" and ")} no longer ${part.changedFrom.length > 1 ? "match" : "matches"} it. Build or check again to draw the current part.`,
     );
   return lines.join(" ");
 }

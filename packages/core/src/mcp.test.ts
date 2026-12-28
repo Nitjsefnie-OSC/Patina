@@ -381,7 +381,7 @@ describe("estimates and images for the MCP tools", () => {
       { views: [view], widthPx: 800, heightPx: 600 },
       live(),
     );
-    expect(result).toEqual({ ok: false, message: "There is no part to draw yet. Build it first." });
+    expect(result).toEqual({ ok: false, message: "There is no part to draw yet. Build or check it first." });
     expect(asked).toEqual([]);
   });
 
@@ -395,11 +395,10 @@ describe("estimates and images for the MCP tools", () => {
     );
     if (!result.ok) throw new Error(result.message);
     expect(result.images.map((it) => Buffer.from(it.png).toString())).toEqual(["png 0", "png 1"]);
-    expect(asked[0]).toMatchObject({
-      stlPath: join(folder, LAST_BUILD),
-      section: { axis: "x", positionMm: 3 },
-      widthPx: 400,
-    });
+    // A copy in the call's own folder is drawn, so a build that finishes meanwhile can't swap the part.
+    const params = asked[0] as RenderParams;
+    expect(params.stlPath).toBe(join(params.outputFolder, "part.stl"));
+    expect(params).toMatchObject({ section: { axis: "x", positionMm: 3 }, widthPx: 400 });
     expect(existsSync((asked[0] as RenderParams).outputFolder)).toBe(false);
     expect(state.closed).toBe(1);
   });
@@ -482,13 +481,54 @@ describe("estimates and images for the MCP tools", () => {
         voxelSizeMm: 0.5,
         sizeMm: [60, 40, 5],
         parameters: [{ name: "Plate", value: 5 }],
-        changedSince: [],
+        changedFrom: [],
       },
     });
     await writeFile(join(folder, "params.json"), JSON.stringify({ Plate: 7 }));
-    expect(await render()).toMatchObject({ part: { changedSince: ["params.json"] } });
+    expect(await render()).toMatchObject({ part: { changedFrom: ["params.json"] } });
     await writeFile(join(folder, "model", "Part.cs"), "// changed\n");
-    expect(await render()).toMatchObject({ part: { changedSince: ["the model", "params.json"] } });
+    expect(await render()).toMatchObject({ part: { changedFrom: ["the model", "params.json"] } });
+  });
+
+  test("render notices a value removed from params.json, or given to that build only", async () => {
+    const render = () =>
+      projectCore(folder, fakeBuild(), fakeWorker().start).render(
+        { views: [view], widthPx: 400, heightPx: 300 },
+        live(),
+      );
+    await writeFile(join(folder, "params.json"), JSON.stringify({ Plate: 5 }));
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    // The next build would use the default, 4, not the 5 that was drawn.
+    await writeFile(join(folder, "params.json"), "{}");
+    expect(await render()).toMatchObject({ part: { changedFrom: ["params.json"] } });
+    // Plate=5 given to this build only, while params.json has nothing.
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    expect(await render()).toMatchObject({ part: { changedFrom: ["params.json"] } });
+    // A value the drawn part doesn't know about.
+    await writeFile(join(folder, "params.json"), JSON.stringify({ Plate: 5, Width: 3 }));
+    expect(await render()).toMatchObject({ part: { changedFrom: ["params.json"] } });
+  });
+
+  test("render ignores a record that doesn't fit", async () => {
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    const render = () =>
+      projectCore(folder, fakeBuild(), fakeWorker().start).render(
+        { views: [view], widthPx: 400, heightPx: 300 },
+        live(),
+      );
+    await writeFile(join(folder, LAST_BUILD_INFO), JSON.stringify({ from: "check", sizeMm: ["a"] }));
+    const result = await render();
+    expect(result.ok && result.part).toBeUndefined();
+  });
+
+  test("a build never writes the part's record through a link", async () => {
+    const outside = join(folder, "outside.json");
+    await writeFile(outside, "keep");
+    await mkdir(join(folder, ".patina"));
+    await symlink(outside, join(folder, LAST_BUILD_INFO));
+    const result = await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    expect(result.ok).toBe(false);
+    expect(await readFile(outside, "utf8")).toBe("keep");
   });
 
   test("render admits it doesn't know which build made a part with no record", async () => {
