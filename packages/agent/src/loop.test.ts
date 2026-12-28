@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -177,26 +178,172 @@ describe("the loop", () => {
     await agent.close();
   });
 
-  test("stops after three checks in a row with no improvement, and asks the model to explain without tools", async () => {
+  test("stops after three checks in a row with no improvement, and asks the model to explain", async () => {
     const model = scripted([
       reply("First.", [check()]),
       reply("Again.", [check()]),
       reply("Again.", [check()]),
       reply("Again.", [check()]),
-      reply("The plate can't get lighter. You could use aluminium or allow 150 g."),
+      // A tool call in the explanation is dropped, because the loop has stopped.
+      reply("The plate can't get lighter. You could use aluminium or allow 150 g.", [check()]),
     ]);
     const { agent, events } = await start(model, fakeCore([150, 150, 160, 150]));
     const stop = await agent.send("Make it under 100 g", live());
     expect(stop).toEqual({ kind: "no_improvement", message: "3 checks in a row brought no improvement." });
     const last = model.requests.at(-1);
-    expect(last?.tools).toEqual([]);
     expect(last?.messages.at(-1)).toMatchObject({
       role: "user",
+      fromPatina: true,
       text: expect.stringContaining("[Patina] The loop has stopped"),
     });
+    expect(agent.messages.at(-1)).toMatchObject({ role: "assistant", toolCalls: [] });
+    expect(model.requests).toHaveLength(5);
     expect(events.filter((it) => it.type === "text").at(-1)).toMatchObject({
       text: expect.stringContaining("aluminium"),
     });
+    await agent.close();
+  });
+
+  test("a pass doesn't count once a later call in the same reply changes the part or fails", async () => {
+    const changed = scripted([reply("Pass, then change.", [check(), call("set_params", { values: { Plate: 2 } })])]);
+    const first = await start(changed, fakeCore([90]));
+    expect((await first.agent.send("Go", live())).kind).not.toBe("passed");
+    await first.agent.close();
+    store.close();
+
+    const worse = scripted([reply("Two checks.", [check(), check()])]);
+    const second = await start(worse, fakeCore([90, 200]));
+    expect((await second.agent.send("Go", live())).kind).not.toBe("passed");
+    await second.agent.close();
+    store.close();
+
+    // A look at the part changes nothing, so the pass stands.
+    const looked = scripted([reply("Pass, then look.", [check(), call("read_docs", { query: "offset" })])]);
+    const third = await start(looked, fakeCore([90]));
+    expect((await third.agent.send("Go", live())).kind).toBe("passed");
+    await third.agent.close();
+  });
+
+  test("a pass with values given to that check only isn't what a save would build", async () => {
+    const model = scripted([reply("Try 2 mm.", [call("check", { voxelSizeMm: 0.25, parameters: { Plate: 2 } })])]);
+    const { agent } = await start(model, fakeCore([90]));
+    expect((await agent.send("Go", live())).kind).not.toBe("passed");
+    await agent.close();
+  });
+
+  test("a check that fails to build is an attempt that brought nothing", async () => {
+    const core = fakeCore([]);
+    core.check = async () => ({ ok: false, message: "CS0103: Plat doesn't exist", kind: "compile", codes: ["CS0103"] });
+    const model = scripted(Array.from({ length: 5 }, () => () => reply("Again.", [check()])));
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", live())).toMatchObject({ kind: "no_improvement" });
+    await agent.close();
+  });
+
+  test("a check refused for requirements only the user can fix isn't an attempt", async () => {
+    const core = fakeCore([]);
+    core.check = async () => ({ ok: false, message: "Not approved.", kind: "unapproved", codes: [] });
+    const model = scripted([
+      reply("1", [check()]),
+      reply("2", [check()]),
+      reply("3", [check()]),
+      reply("Please run /review."),
+    ]);
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", live())).toEqual({ kind: "answered" });
+    await agent.close();
+  });
+
+  test("changed requirements start the comparison again", async () => {
+    const core = fakeCore([150, 150, 150, 150]);
+    const original = core.check;
+    let hash = 0;
+    core.check = async (...args) => {
+      const result = await original(...args);
+      return result.ok ? { ...result, requirementsSha256: `r${hash++}` } : result;
+    };
+    const model = scripted([
+      reply("1", [check()]),
+      reply("2", [check()]),
+      reply("3", [check()]),
+      reply("4", [check()]),
+      reply("Done."),
+    ]);
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", live())).toEqual({ kind: "answered" });
+    await agent.close();
+  });
+
+  test("won't take a second message while it is still working", async () => {
+    let release = () => {};
+    const model: Model = {
+      name: "slow",
+      generate: () =>
+        new Promise((resolve) => {
+          release = () => resolve(reply("Done."));
+        }),
+    };
+    const { agent } = await start(model, fakeCore([]));
+    const first = agent.send("One", live());
+    await expect(agent.send("Two", live())).rejects.toThrow("still working");
+    await Bun.sleep(5);
+    release();
+    expect(await first).toEqual({ kind: "answered" });
+    await agent.close();
+  });
+
+  test("a cancel between steps stops before the model is asked again", async () => {
+    const controller = new AbortController();
+    const core = fakeCore([150]);
+    const original = core.check;
+    core.check = async (...args) => {
+      const result = await original(...args);
+      controller.abort();
+      return result;
+    };
+    const model = scripted([reply("1", [check()]), reply("More.")]);
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", controller.signal)).toMatchObject({ kind: "cancelled" });
+    expect(model.requests).toHaveLength(1);
+    await agent.close();
+  });
+
+  test("a cancel during the last check isn't turned into another kind of stop", async () => {
+    const controller = new AbortController();
+    const core = fakeCore([150, 150, 150, 150]);
+    const original = core.check;
+    core.check = async (...args) => {
+      const result = await original(...args);
+      // The fourth would be the third without improvement.
+      if (core.checks === 4) controller.abort();
+      return result;
+    };
+    const model = scripted([
+      reply("1", [check()]),
+      reply("2", [check()]),
+      reply("3", [check()]),
+      reply("4", [check()]),
+    ]);
+    const { agent } = await start(model, core);
+    expect(await agent.send("Go", controller.signal)).toMatchObject({ kind: "cancelled" });
+    await agent.close();
+  });
+
+  test("an error in what shows the events leaves no call without a result", async () => {
+    store = new SessionStore(project);
+    const model = scripted([reply("Reading.", [call("read_docs", { query: "a" })]), reply("Done.")]);
+    const agent = await Agent.start({
+      project,
+      core: fakeCore([]),
+      model,
+      store,
+      onEvent: (event) => {
+        if (event.type === "tool") throw new Error("The screen broke.");
+      },
+    });
+    await agent.send("Go", live());
+    const calls = agent.messages.flatMap((it) => (it.role === "assistant" ? it.toolCalls : []));
+    expect(agent.messages.filter((it) => it.role === "tool")).toHaveLength(calls.length);
     await agent.close();
   });
 
@@ -313,6 +460,32 @@ describe("sessions", () => {
     expect(store.list()).toMatchObject([{ id, model: "scripted", messages: before.length + 2 }]);
     expect(store.latest()).toBe(id);
     await resumed.close();
+  });
+
+  test("a session that stopped mid-step is repaired when it is resumed", async () => {
+    store = new SessionStore(project);
+    const id = store.create("scripted");
+    store.append(
+      id,
+      [
+        { role: "user", text: "Go" },
+        { role: "assistant", text: "Building.", toolCalls: [{ id: "lost", name: "build", input: {} }] },
+      ],
+      { usage: { inputTokens: 5, outputTokens: 0 } },
+    );
+    store.close();
+    const { agent } = await start(scripted([]), fakeCore([]), {}, id);
+    expect(agent.messages.at(-1)).toMatchObject({ role: "tool", callId: "lost", isError: true });
+    expect(store.load(id).messages).toHaveLength(3);
+    await agent.close();
+  });
+
+  test("a session file from a newer Patina is refused", async () => {
+    new SessionStore(project).close();
+    const db = new Database(join(project, SESSION_FILE));
+    db.run("PRAGMA user_version = 99");
+    db.close();
+    expect(() => new SessionStore(project)).toThrow("written by a newer Patina");
   });
 
   test("a session that doesn't exist says how to find one", async () => {

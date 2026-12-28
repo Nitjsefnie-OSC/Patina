@@ -74,7 +74,6 @@ export interface Core {
   render(request: RenderRequest, signal: AbortSignal): Promise<Rendered | Refused>;
 }
 
-/** What the worker found, already written out. Only "pass" in `outcomes` means a requirement is met. */
 /** One requirement's result, as much of the worker's RequirementResult as code that tracks progress needs. */
 export type CheckResult = {
   requirement: { check: string; min?: number[]; max?: number[] };
@@ -83,6 +82,7 @@ export type CheckResult = {
   voxelSizeMm: number;
 };
 
+/** What the worker found, already written out. Only "pass" in `outcomes` means a requirement is met. */
 export type Checked = {
   ok: true;
   voxelSizeMm: number;
@@ -92,6 +92,8 @@ export type Checked = {
   outcomes: ("pass" | "fail" | "inconclusive" | "not_checked")[];
   /** Each requirement's result as the worker gave it, for code that tracks progress, such as the built-in agent. */
   results?: CheckResult[];
+  /** Of the requirements.yaml text that was checked, so a change of requirements can be told from progress. */
+  requirementsSha256?: string;
   log: string;
 };
 

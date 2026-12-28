@@ -6,7 +6,8 @@ export type ToolCall = { id: string; name: string; input: Record<string, unknown
 export type Image = { mediaType: string; base64: string };
 
 export type Message =
-  | { role: "user"; text: string }
+  /** `fromPatina` marks a note that Patina added, such as why the loop stopped, so it isn't shown as the user's. */
+  | { role: "user"; text: string; fromPatina?: boolean }
   | { role: "assistant"; text: string; toolCalls: ToolCall[] }
   | { role: "tool"; callId: string; name: string; text: string; isError: boolean; images: Image[] };
 

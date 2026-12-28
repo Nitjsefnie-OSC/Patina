@@ -230,6 +230,7 @@ export function projectCore(
           summary: [summarise(result.checks), ...notes].join("\n"),
           outcomes: result.checks.map((it) => it.outcome),
           results: result.checks,
+          requirementsSha256: result.requirementsSha256,
           log: result.log,
         };
       } catch (error) {

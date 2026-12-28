@@ -7,6 +7,9 @@ import type { Message, Usage } from "./model.ts";
 
 export const SESSION_FILE = join(".patina", "session.db");
 
+/** The layout of the file. Raise it, with a way to bring older files up to date, whenever the tables change. */
+const SCHEMA = 1;
+
 /** What the loop keeps between turns. */
 export type SessionState = { usage: Usage };
 
@@ -29,9 +32,14 @@ export class SessionStore {
     refuseLink(folder);
     mkdirSync(folder, { recursive: true });
     const path = join(project, SESSION_FILE);
-    refuseLink(path);
+    // SQLite also writes the two files beside it.
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) refuseLink(file);
     this.#db = new Database(path, { create: true, strict: true });
+    const { user_version: version } = this.#db.query("PRAGMA user_version").get() as { user_version: number };
+    if (version > SCHEMA)
+      throw new Error(`${path} was written by a newer Patina. Update Patina, or move the file aside to start afresh.`);
     this.#db.run("PRAGMA journal_mode = WAL");
+    this.#db.run(`PRAGMA user_version = ${SCHEMA}`);
     this.#db.run(
       "CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, model TEXT NOT NULL, state TEXT NOT NULL)",
     );
