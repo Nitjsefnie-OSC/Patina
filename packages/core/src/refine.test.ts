@@ -62,7 +62,7 @@ test("a finer part that can't be measured doesn't replace one that could", async
   );
   expect(size).toBe(0.5);
   expect(said.at(-1)).toContain(
-    "Nothing could be measured on that part. The surface has holes. These results are for 0.5 mm",
+    "so these are for 0.5 mm voxels. Nothing could be measured on that part. The surface has holes.",
   );
 });
 
@@ -109,10 +109,10 @@ test("builds only once when nobody is told about it", async () => {
   expect((await run(() => [found("inconclusive", 0.25)], { refine: false })).sizes).toEqual([0.5]);
 });
 
-const failing = (kind: FailureKind, said: string[] = []) =>
+const failing = (kind: FailureKind, said: string[] = [], log?: string) =>
   buildUntilSure(
     async (size) => {
-      if (size < 0.5) throw new PatinaError({ message: "It stopped.", data: { kind } });
+      if (size < 0.5) throw new PatinaError({ message: "It stopped.", data: { kind, ...(log ? { log } : {}) } });
       return { result: { voxelSizeMm: size, checks: [found("inconclusive", 0.25)] } as BuildResult };
     },
     { voxelSizeMm: 0.5, timeSeconds: 120, say: (message) => void said.push(message) },
@@ -121,13 +121,14 @@ const failing = (kind: FailureKind, said: string[] = []) =>
 test.each([
   ["timed_out", "time limit"],
   ["out_of_memory", "more memory"],
-  ["crashed", "ended its process"],
+  ["crashed", "It stopped."],
+  ["model_error", "It stopped."],
 ] as const)("keeps the last finished part when a finer build ends with %s", async (kind, why) => {
   const said: string[] = [];
   const { result } = await failing(kind, said);
   expect(result).toMatchObject({ voxelSizeMm: 0.5, checks: [{ outcome: "inconclusive" }] });
   expect(said.at(-1)).toContain(why);
-  expect(said.at(-1)).toContain("These results are for 0.5 mm voxels");
+  expect(said.at(-1)).toContain("so these are for 0.5 mm voxels");
 });
 
 test("keeps the last finished part when the worker dies or the disk is full, and passes on what it says about size", async () => {
@@ -155,6 +156,36 @@ test("keeps the last finished part when the worker dies or the disk is full, and
   await expect(stops(died, AbortSignal.abort())).rejects.toThrow("exit code 137");
   // Such as a requirement without a result, which means that none can be trusted.
   await expect(stops(new Untrusted({ message: "A mistake in Patina." }))).rejects.toThrow("A mistake");
+});
+
+test("says why it stopped in a form that code can use", async () => {
+  const stops = async (kind: FailureKind | undefined, limit = 120) => {
+    let clock = 0;
+    let stopped: unknown;
+    const build = async (size: number) => {
+      clock += 10;
+      if (kind && size < 0.5) throw new PatinaError({ message: "It stopped.", data: { kind } });
+      return { result: { voxelSizeMm: size, checks: [found("inconclusive", size / 2)] } as BuildResult };
+    };
+    const say = (_: string, why?: unknown) => {
+      stopped = why;
+    };
+    await buildUntilSure(build, { voxelSizeMm: 0.5, timeSeconds: limit, say }, () => clock);
+    return stopped;
+  };
+  expect(await stops(undefined)).toEqual({ why: "rebuilds", voxelSizeMm: 0.0625 });
+  expect(await stops(undefined, 10)).toEqual({ why: "time", voxelSizeMm: 0.25 });
+  expect(await stops("timed_out")).toEqual({ why: "time", voxelSizeMm: 0.25 });
+  expect(await stops("out_of_memory")).toEqual({ why: "memory", voxelSizeMm: 0.25 });
+  // The worker's message says whether it is the memory limit or [MaxSize].
+  expect(await stops("too_large")).toEqual({ why: "failed", voxelSizeMm: 0.25 });
+  expect(await stops("crashed")).toEqual({ why: "failed", voxelSizeMm: 0.25 });
+});
+
+test("passes on what the model printed in the build that failed", async () => {
+  const said: string[] = [];
+  await failing("model_error", said, "Cell is too small\n");
+  expect(said.at(-1)).toEndWith("In the build that failed, the model printed:\nCell is too small");
 });
 
 test("cancelling, or a problem with Patina itself, is never hidden", async () => {

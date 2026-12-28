@@ -6,7 +6,7 @@ The built-in agent's design loop ([#33](https://github.com/nabeel-w/Patina/issue
 
 ## How it works
 
-- **The same tools as other agents.** `openTools()` starts Patina's own MCP server from [packages/mcp](../mcp/README.md) in the same process and connects to it. The model gets the nine tools, their descriptions and the server's instructions, exactly as Claude Code does, so every rule that the tools enforce holds here too.
+- **The same tools as other agents.** `openTools()` starts Patina's own MCP server from [packages/mcp](../mcp/README.md) in the same process and connects to it. The model gets every tool, with its description, and the server's instructions, exactly as Claude Code does, so every rule that the tools enforce holds here too.
 - **Code decides when to stop.** The model never ends the loop by saying it's done. A run, started by one message from the user, stops when:
   - every requirement passes at 0.25 mm voxels or finer, the fine size in [decision 23](../../docs/decisions.md);
   - it has made 10 checks, or used 40 model calls;

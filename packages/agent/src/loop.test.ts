@@ -30,9 +30,10 @@ const massResult = (grams: number, voxelSizeMm: number): CheckResult => ({
 });
 
 /** A core whose checks give the masses in `masses`, one per check, at the voxel size asked for. */
-function fakeCore(masses: number[]): Core & { checks: number } {
+function fakeCore(masses: number[]): Core & { checks: number; notCovered: string[] | undefined } {
   const core = {
     checks: 0,
+    notCovered: undefined as string[] | undefined,
     async build(): Promise<Built> {
       return {
         ok: true,
@@ -56,6 +57,8 @@ function fakeCore(masses: number[]): Core & { checks: number } {
         summary: result.outcome === "pass" ? "The only requirement passed." : "0 of 1 requirements passed: 1 failed.",
         outcomes: [result.outcome],
         results: [result],
+        notes: [],
+        notCovered: core.notCovered,
         log: "",
       };
     },
@@ -147,6 +150,7 @@ describe("the loop", () => {
     expect(await agent.send("Design a bracket", live())).toEqual({ kind: "answered" });
     const [request] = model.requests;
     expect(request?.tools.map((it) => it.name)).toEqual([
+      "read_project",
       "read_docs",
       "propose_requirements",
       "write_model",
@@ -168,6 +172,17 @@ describe("the loop", () => {
     const stop = await agent.send("Make it under 100 g", live());
     expect(stop).toMatchObject({ kind: "passed", message: expect.stringContaining('patina save --voxel 0.25"') });
     expect(model.requests).toHaveLength(2);
+    await agent.close();
+  });
+
+  test("a pass says what no check covers, so the user confirms it another way", async () => {
+    const core = fakeCore([90]);
+    core.notCovered = ["screw holes for M5"];
+    const { agent } = await start(scripted([reply("Confirm.", [check()])]), core);
+    expect(await agent.send("Go", live())).toMatchObject({
+      kind: "passed",
+      message: expect.stringContaining("No check covers: screw holes for M5."),
+    });
     await agent.close();
   });
 
@@ -397,7 +412,7 @@ describe("the loop", () => {
   });
 
   test("a proposal through the agent leaves requirements.yaml alone", async () => {
-    const text = "requirements:\n  - { check: mass, max: 1000, unit: g }\n";
+    const text = "requirements:\n  - { check: mass, max: 1000, unit: g }\nnot_covered: []\n";
     const model = scripted([
       reply("Proposing.", [call("propose_requirements", { text, reason: "Lighter is impossible" })]),
     ]);

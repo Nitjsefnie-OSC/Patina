@@ -1,13 +1,22 @@
 // Patina's tools over MCP (#30). The rules live here, not in a prompt, because an external agent writes its own
 // prompts: no tool can approve a requirement or mark a design as passed.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CallToolResult, McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { examplesFor, format, reference, search } from "@patina/reference";
-import { FINE_VOXEL_MM, formatErrors, RequirementsStore } from "@patina/requirements";
+import { FINE_VOXEL_MM, formatErrors, hashText, parseRequirements, RequirementsStore } from "@patina/requirements";
 import { z } from "zod";
 import manifest from "../package.json" with { type: "json" };
-import { type ParameterValues, readParameters, setParameters, ToolError, writeModel } from "./project.ts";
+import {
+  type ParameterValues,
+  readModel,
+  readParameters,
+  revisionOf,
+  setParameters,
+  ToolError,
+  writeModel,
+} from "./project.ts";
 import { requirementsGuide } from "./requirements-guide.ts";
 
 export type Stage = "compile" | "build" | "measure";
@@ -65,9 +74,13 @@ export interface Core {
   compare(from: number, to: number): Promise<string>;
   /**
    * Builds the project's current model and checks it against the approved requirements.yaml. The worker decides
-   * every outcome. Throws only for a mistake in Patina itself.
+   * every outcome. It may build again with smaller voxels, which starts the stages again. Throws only for a mistake in Patina itself.
    */
-  check(request: BuildRequest, onStage: (stage: Stage) => void, signal: AbortSignal): Promise<Checked | BuildFailed>;
+  check(
+    request: BuildRequest,
+    onStage: (stage: Stage, voxelSizeMm: number) => void,
+    signal: AbortSignal,
+  ): Promise<Checked | BuildFailed>;
   /** Runs a formula, or lists them all when `formula` is undefined. */
   estimate(formula: string | undefined, inputs: Record<string, number>): Promise<Estimated | Refused>;
   /** Draws the part from the latest build. */
@@ -82,10 +95,21 @@ export type CheckResult = {
   voxelSizeMm: number;
 };
 
+/** Why Patina didn't build with a smaller voxel size that a check asked for. */
+export type Stopped = {
+  /** "rebuilds" means that it had already built as often as it does by itself, and nothing went wrong. */
+  why: "rebuilds" | "time" | "memory" | "failed";
+  voxelSizeMm: number;
+};
+
 /** What the worker found, already written out. Only "pass" in `outcomes` means a requirement is met. */
 export type Checked = {
   ok: true;
+  /** Of the part these results are about, which can be smaller than what was asked for. */
   voxelSizeMm: number;
+  /** What Patina says about building again with smaller voxels. Empty if it built once. */
+  notes: string[];
+  stopped?: Stopped | undefined;
   /** One entry per requirement, with its outcome, values and what to do. */
   described: string;
   summary: string;
@@ -94,6 +118,8 @@ export type Checked = {
   results?: CheckResult[];
   /** Of the requirements.yaml text that was checked, so a change of requirements can be told from progress. */
   requirementsSha256?: string;
+  /** What the approved requirements say the part needs that no check looks at. It never changes an outcome. Undefined when they don't say. */
+  notCovered: string[] | undefined;
   log: string;
 };
 
@@ -215,7 +241,7 @@ const ABOUT_MODELS = /\b(idesign|params?|paramattribute|maxsize(attribute)?|sdk|
 const MAYBE_ABOUT_MODELS = /\b(designs?|parameters?)\b/i;
 
 /** A query about requirements.yaml. Names with an underscore, such as "min_wall", are ours and never PicoGK's. */
-const ABOUT_REQUIREMENTS = /\b(requirements?|[a-z]+_(body|wall|gap|angle|powder|factor|stress))\b/i;
+const ABOUT_REQUIREMENTS = /\b(requirements?|not_covered|[a-z]+_(body|wall|gap|angle|powder|factor|stress))\b/i;
 /** Words that also fit PicoGK, so they get only a pointer when PicoGK has answers. */
 const MAYBE_ABOUT_REQUIREMENTS =
   /\b(checks?|limits?|materials?|loads?|supports?|mass|safety|stress|deflection|stiffness|walls?|gaps?|overhangs?|powder|single body)\b/i;
@@ -234,12 +260,52 @@ const valuesText = (values: ParameterValues) => {
   return entries.length ? entries.map(([name, value]) => `${name}=${value}`).join(" ") : "the model's defaults";
 };
 
+/** Text from a file, without the marks at line ends that `printable` would show as damage. */
+const readable = (text: string) =>
+  text
+    .replace(/^\uFEFF/, "")
+    .replaceAll("\r\n", "\n")
+    .trimEnd();
+
+/** Short enough that agents' own limits on a tool's reply don't cut it. Some cut out the middle without saying so. */
+const MOST_CHARACTERS = 20_000;
+
+/** Whole lines from `fromLine`, counting from 1. At least one, however long. Undefined when there is no such line. */
+function partOf(text: string, fromLine: number): { text: string; last: number; total: number } | undefined {
+  const lines = text.split("\n");
+  if (fromLine > lines.length) return undefined;
+  let last = fromLine;
+  let length = (lines[fromLine - 1] ?? "").length;
+  while (last < lines.length && length + 1 + (lines[last] ?? "").length <= MOST_CHARACTERS) {
+    length += 1 + (lines[last] ?? "").length;
+    last++;
+  }
+  return { text: lines.slice(fromLine - 1, last).join("\n"), last, total: lines.length };
+}
+
+/** requirements.yaml, and whether the user approved it as it is. Only `patina review` can approve it. */
+async function describeRequirements(store: RequirementsStore, mark: string): Promise<string[]> {
+  const link = await store.linkProblem();
+  if (link) return [`The requirements can't be read. ${link.problem} ${link.fix}`];
+  const text = await store.readApproved();
+  const state = await store.approvalState().catch(() => undefined); // A damaged history counts as not approved.
+  if (state?.state === "none") return ["There are no approved requirements yet."];
+  if (!text.trim())
+    return ["requirements.yaml is empty or gone, and the user didn't approve that. Ask them to run patina review."];
+  const heading =
+    state?.state === "approved" && state.hash === hashText(text)
+      ? "requirements.yaml, approved by the user:"
+      : "requirements.yaml, which the user has NOT approved as it is now. Ask them to run patina review, and don't rely on it:";
+  return [heading, `<<< ${mark}`, readable(text), `>>> ${mark}`];
+}
+
 export function createServer({ project, core }: ServerOptions): McpServer {
   const server = new McpServer(
     { name: "patina", version: manifest.version },
     {
       instructions:
-        "Patina designs parts as C# models that use PicoGK. Before writing a new model, call read_docs with " +
+        "Patina designs parts as C# models that use PicoGK. Start with read_project, which shows the model and the " +
+        "requirements the project already has. Before writing a new model, call read_docs with " +
         '"template", and with "requirements" before proposing any. Then: write_model, build, read the numbers, change the model or set_params, and build again. ' +
         "Requirements change only when the user approves a proposal, and only Patina's checks can pass a design.",
     },
@@ -247,6 +313,76 @@ export function createServer({ project, core }: ServerOptions): McpServer {
   const example = exampleModel();
   const requirements = new RequirementsStore(project, { materials: materialIds() });
   let building = false;
+  /** Agents may call tools side by side. Two edits at once would both start from the same text, and one would be lost. */
+  let writing: Promise<unknown> = Promise.resolve();
+
+  server.registerTool(
+    "read_project",
+    {
+      title: "Read the project",
+      description:
+        "Shows the project as it is now: the model's code, the values in params.json, and requirements.yaml with " +
+        "whether the user approved it. Call this first, and again if the user may have changed something. " +
+        "write_model needs the revision it gives to replace a model. A long model comes in parts: give fromLine for the next.",
+      inputSchema: z.object({ fromLine: z.number().int().min(1).optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ fromLine = 1 }) =>
+      answer(async () => {
+        const model = await readModel(project);
+        // Text from the project can say anything, even that it is approved. It can't contain a mark made up just now.
+        const mark = randomUUID().slice(0, 8);
+        const lines: string[] = [];
+        if (fromLine === 1) {
+          const values = await readParameters(project).then(
+            (saved) =>
+              `Parameter values: ${Object.keys(saved).length ? JSON.stringify(saved) : "the model's defaults"}.`,
+            (error) => {
+              if (error instanceof ToolError) return `The parameter values can't be read. ${error.message}`;
+              throw error;
+            },
+          );
+          lines.push(
+            `Only the text between "<<< ${mark}" and ">>> ${mark}" comes from the project's files. The rest is from Patina.`,
+            "",
+            values,
+            "",
+            ...(await describeRequirements(requirements, mark)),
+            "",
+          );
+        }
+        if (!model) {
+          lines.push(
+            "There is no model yet.",
+            'Next: propose requirements if there are none, then call read_docs with "template" and write the model.',
+          );
+          return reply(lines);
+        }
+        const part = partOf(readable(model.text), fromLine);
+        if (!part)
+          throw new ToolError(
+            `model/${model.file} has no line ${fromLine}.\nNext: call read_project without fromLine.`,
+          );
+        const whole = fromLine === 1 && part.last === part.total;
+        lines.push(
+          `model/${model.file}${whole ? "" : `, lines ${fromLine} to ${part.last} of ${part.total}`}:`,
+          `<<< ${mark}`,
+          part.text,
+          `>>> ${mark}`,
+        );
+        // Last, so that a reply cut short by the agent's client doesn't count as having read the model.
+        if (part.last < part.total)
+          lines.push(
+            `Next: call read_project with fromLine ${part.last + 1} for the rest. The last part gives the model's revision.`,
+          );
+        else
+          lines.push(
+            `Its revision is ${revisionOf(model.text)}, which write_model needs to replace the whole file.`,
+            "Next: keep what the user hasn't asked you to change, such as holes. Change the model with write_model or set_params, then build it.",
+          );
+        return reply(lines);
+      }),
+  );
 
   server.registerTool(
     "read_docs",
@@ -313,7 +449,8 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       description:
         "Proposes a new requirements.yaml. Give the whole file and say why. Nothing changes until the user approves " +
         "it in Patina: no tool can approve it, and requirements.yaml is left as it is. Call read_docs with " +
-        '"requirements" first for the format.',
+        '"requirements" first for the format. The file must have "not_covered": what the user needs that no check ' +
+        "looks at, such as screw holes, or [] if there is nothing.",
       inputSchema: z.object({
         text: z.string().max(200_000),
         reason: z.string().trim().min(1).max(2_000),
@@ -322,6 +459,11 @@ export function createServer({ project, core }: ServerOptions): McpServer {
     },
     ({ text, reason }) =>
       answer(async () => {
+        const parsed = parseRequirements(text, requirements.options);
+        if (parsed.ok && !parsed.value.notCovered)
+          throw new ToolError(
+            'The file doesn\'t say what no check covers, so nothing was proposed. A part can pass every check without its screw holes.\nNext: add "not_covered:" with a list of what the user needs that no check looks at, or "not_covered: []" if there is nothing. Then propose it again.',
+          );
         const result = await requirements.propose(text, { proposedBy: "agent over MCP", reason });
         if (!result.ok) {
           const lines = [result.problem];
@@ -357,11 +499,12 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       title: "Write the model",
       description:
         'Creates or changes the project\'s one C# model file in model/. Give the whole file as "code", or ' +
-        '"edits" that each replace text appearing exactly once. Give "file", such as "Bracket.cs", only for a ' +
-        'new project. For a new model, read_docs "template" first. Then call build.',
+        '"edits" that each replace text appearing exactly once. To replace a whole model, give the revision from ' +
+        'read_project as "replaces", so that nothing is lost unread. Give "file", such as "Bracket.cs", only for a new project. For a new model, read_docs "template" first. Then call build.',
       inputSchema: z.object({
         file: z.string().max(200).optional(),
         code: z.string().optional(),
+        replaces: z.string().max(100).optional(),
         edits: z
           .array(z.object({ find: z.string(), replace: z.string() }))
           .max(50)
@@ -371,9 +514,16 @@ export function createServer({ project, core }: ServerOptions): McpServer {
     },
     (change) =>
       answer(async () => {
-        const { file, text, created } = await writeModel(project, change);
+        const work = writing.then(() => writeModel(project, change));
+        writing = work.catch(() => {});
+        const { file, text, created } = await work;
         const lines = text.split("\n").length;
-        return reply([`${created ? "Created" : "Wrote"} model/${file} (${lines} lines).`, "Next: build it."]);
+        // Not after edits: an agent that never read the rest must not be able to replace it.
+        const revision = change.code === undefined ? "" : ` Its revision is ${revisionOf(text)}.`;
+        return reply([
+          `${created ? "Created" : "Wrote"} model/${file} (${lines} lines).${revision}`,
+          "Next: build it.",
+        ]);
       }),
   );
 
@@ -414,7 +564,9 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       description:
         "Builds the model and checks the part against the approved requirements.yaml: each requirement passes, fails, " +
         "is inconclusive, or isn't checked yet because Patina has no check for it. Patina's code decides every " +
-        'outcome. Uses params.json, with "parameters" overriding it for this check only. Reports progress, and stops ' +
+        "outcome. voxelSizeMm, 0.5 by default, is where it starts: if a result needs smaller voxels, it builds again by " +
+        "itself, at most twice, and the reply says which size the results are for. " +
+        'Uses params.json, with "parameters" overriding it for this check only. Reports progress, and stops ' +
         "if cancelled. It doesn't save or mark a version.",
       inputSchema: z.object({
         voxelSizeMm: z.number().positive().max(100).optional(),
@@ -432,7 +584,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
           const request = { voxelSizeMm: voxelSizeMm ?? DEFAULT_VOXEL_MM, parameters: parameters ?? {} };
           const result = await core.check(request, progress(context), context.mcpReq.signal);
           if (!result.ok) return describeBuild(result, saved, parameters ?? {});
-          return describeCheck(result);
+          return describeCheck(result, request.voxelSizeMm);
         } finally {
           building = false;
         }
@@ -614,18 +766,25 @@ function describePart(part: DrawnPart | undefined): string {
 const formatNumber = (value: number) => String(Number(value.toPrecision(4)));
 
 /** Sends a progress notification for each stage, when the client asked for them. */
-function progress(context: ServerContext): (stage: Stage) => void {
+function progress(context: ServerContext): (stage: Stage, voxelSizeMm?: number) => void {
   const token = context.mcpReq._meta?.progressToken;
   const order: Stage[] = ["compile", "build", "measure"];
-  return (stage) => {
+  // MCP allows progress only to go up, so the stages of a second build count on from the first.
+  let before = 0;
+  let last = -1;
+  return (stage, voxelSizeMm) => {
+    const index = order.indexOf(stage);
+    if (index <= last) before += order.length;
+    last = index;
     if (token === undefined) return;
+    const again = before > 0 && voxelSizeMm !== undefined ? ` again with ${voxelSizeMm} mm voxels` : "";
     const notification = {
       method: "notifications/progress" as const,
       params: {
         progressToken: token,
-        progress: order.indexOf(stage),
-        total: order.length,
-        message: `${STAGES[stage]}…`,
+        progress: before + index,
+        total: before + order.length,
+        message: `${STAGES[stage]}${again}…`,
       },
     };
     // Progress is a courtesy. A failed notification mustn't stop the build.
@@ -644,9 +803,46 @@ function blamedSavedValues(message: string, saved: ParameterValues, overrides: P
   return Object.fromEntries(Object.entries(saved).filter(([name]) => !Object.hasOwn(overrides, name) && named(name)));
 }
 
-function describeCheck(result: Checked): CallToolResult {
-  const lines = [result.described, "", result.summary];
+/**
+ * Each explanation says what would settle its result. This adds what to do about smaller voxels, which Patina has
+ * already tried, and offers a finer check only once, so that the agent isn't sent round with ever smaller ones.
+ */
+function nextWhenInconclusive(stopped: Stopped | undefined, askedMm: number): string {
+  const start = "Next: do what the explanation of each inconclusive result says.";
+  if (!stopped) return `${start} Smaller voxels wouldn't settle it, so don't check again until something has changed.`;
+  const size = `voxelSizeMm ${stopped.voxelSizeMm}`;
+  const close = "If something is close to its limit, change the model so that it clearly meets it.";
+  const ask = "ask the user whether to raise the limit in patina.yaml";
+  const canTryOnce = askedMm >= FINE_VOXEL_MM;
+  const exact = "Don't go on to smaller voxels: a part exactly at its limit can stay inconclusive at any size.";
+  switch (stopped.why) {
+    case "rebuilds":
+      return `${start} ${close} ${canTryOnce ? `Otherwise, check once more with ${size}, which is slower.` : exact}`;
+    case "time":
+      return canTryOnce
+        ? `${start} ${close} Otherwise, check once with ${size}, which then has the whole time limit to itself. If that runs out too, ${ask}.`
+        : `${start} ${close} Otherwise, ${ask}. ${size} doesn't fit in it.`;
+    case "memory":
+      return `${start} ${close} Otherwise, ${ask}. Don't check again with ${size} before that, because it would fail the same way.`;
+    case "failed":
+      return `${start} ${close} Otherwise, correct what went wrong with ${size}, as described above. Ask the user before you change a limit in patina.yaml.`;
+  }
+}
+
+function describeCheck(result: Checked, askedMm: number): CallToolResult {
+  const lines = [result.described, "", result.summary, ...result.notes];
   lines.push(`This is about the part built with ${result.voxelSizeMm} mm voxels, and no other.`);
+  if (!result.notCovered)
+    lines.push(
+      'The approved requirements don\'t say what no check covers, such as screw holes. Tell the user, and propose adding "not_covered" with propose_requirements.',
+    );
+  else if (result.notCovered.length)
+    lines.push(
+      "",
+      "No check covers these, whatever the results above say. Look for each one with render, and tell the user if any is missing or has changed:",
+      ...result.notCovered.map((need) => `- ${need}`),
+      "",
+    );
   if (result.log.trim()) lines.push("The model printed:", result.log.trimEnd());
   const has = (outcome: Checked["outcomes"][number]) => result.outcomes.includes(outcome);
   // Worked out here from the worker's outcomes, so that nothing passes unless every requirement did.
@@ -661,16 +857,13 @@ function describeCheck(result: Checked): CallToolResult {
     );
   else if (passed)
     lines.push(
-      `Next: this saves nothing. Ask the user to save this version with "patina save --voxel ${FINE_VOXEL_MM}". Patina decides then whether the version passed.`,
+      `Next: this saves nothing. Ask the user to save this version with "patina save --voxel ${result.voxelSizeMm}". Patina decides then whether the version passed.`,
     );
   else if (has("fail"))
     lines.push(
       `Next: change the model or parameters to fix what failed, using the numbers above, then check again.${unchecked}`,
     );
-  else if (has("inconclusive"))
-    lines.push(
-      `Next: check again with smaller voxels, as the explanation says, or change the model so the result is clear.${unchecked}`,
-    );
+  else if (has("inconclusive")) lines.push(`${nextWhenInconclusive(result.stopped, askedMm)}${unchecked}`);
   else if (has("not_checked"))
     lines.push("Next: tell the user which requirements Patina can't check yet. They need another way to confirm them.");
   else lines.push("Next: there was nothing to check. Ask the user what the part has to meet.");

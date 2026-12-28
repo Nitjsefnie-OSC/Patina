@@ -193,6 +193,7 @@ export class Agent {
         if (!reply.toolCalls.length) return { kind: "answered" };
         // Whether the part as it now stands passed finely. Set by a check, and cleared by anything that changes it.
         let passed = false;
+        let notCovered: string[] = [];
         for (const [index, call] of reply.toolCalls.entries()) {
           if (signal.aborted) {
             // Every call gets an answer, or the next request to the model would be refused.
@@ -232,6 +233,7 @@ export class Agent {
           // Values given to this check only aren't what "patina save" would build.
           const overrides = call.input.parameters as Record<string, unknown> | undefined;
           passed = passesFinely(results, checked.voxelSizeMm) && !(overrides && Object.keys(overrides).length);
+          notCovered = checked.notCovered ?? [];
           const score = scoreOf(results);
           // Other requirements start the comparison again.
           const same = best && best.requirements === checked.requirementsSha256;
@@ -244,7 +246,9 @@ export class Agent {
         if (passed)
           return {
             kind: "passed",
-            message: `Every requirement passed at ${FINE_VOXEL_MM} mm voxels or finer. To keep this design, save it with "patina save --voxel ${FINE_VOXEL_MM}".`,
+            message:
+              `Every requirement passed at ${FINE_VOXEL_MM} mm voxels or finer. To keep this design, save it with "patina save --voxel ${FINE_VOXEL_MM}".` +
+              (notCovered.length ? ` No check covers: ${notCovered.join("; ")}. Confirm those another way.` : ""),
           };
         if (withoutImprovement >= this.limits.withoutImprovement)
           return await explain({
