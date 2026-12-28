@@ -17,6 +17,8 @@ Simulation joins this loop in M2. The proposed [simulation-driven design](simula
 
 The loop stops when everything passes, when it reaches your attempt or cost limit, or when three attempts in a row bring no improvement. In the last two cases it explains what is blocking it and offers choices, such as a thicker plate or a different material.
 
+For the built-in agent this is **built** as a library, [packages/agent](../packages/agent/README.md), and tested only with a stand-in model. Code decides when to stop, from the worker's results. No command uses it yet.
+
 ## Who decides what
 
 | Decision | Made by |

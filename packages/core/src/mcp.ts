@@ -229,6 +229,7 @@ export function projectCore(
           described: describeResults(result.checks),
           summary: [summarise(result.checks), ...notes].join("\n"),
           outcomes: result.checks.map((it) => it.outcome),
+          results: result.checks,
           log: result.log,
         };
       } catch (error) {

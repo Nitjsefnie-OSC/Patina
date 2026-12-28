@@ -75,6 +75,14 @@ export interface Core {
 }
 
 /** What the worker found, already written out. Only "pass" in `outcomes` means a requirement is met. */
+/** One requirement's result, as much of the worker's RequirementResult as code that tracks progress needs. */
+export type CheckResult = {
+  requirement: { check: string; min?: number[]; max?: number[] };
+  outcome: "pass" | "fail" | "inconclusive" | "not_checked";
+  values: number[];
+  voxelSizeMm: number;
+};
+
 export type Checked = {
   ok: true;
   voxelSizeMm: number;
@@ -82,6 +90,8 @@ export type Checked = {
   described: string;
   summary: string;
   outcomes: ("pass" | "fail" | "inconclusive" | "not_checked")[];
+  /** Each requirement's result as the worker gave it, for code that tracks progress, such as the built-in agent. */
+  results?: CheckResult[];
   log: string;
 };
 

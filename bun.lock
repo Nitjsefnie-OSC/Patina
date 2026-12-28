@@ -20,6 +20,15 @@
         "@modelcontextprotocol/client": "2.6.0",
       },
     },
+    "packages/agent": {
+      "name": "@patina/agent",
+      "version": "0.0.0",
+      "dependencies": {
+        "@modelcontextprotocol/client": "2.6.0",
+        "@patina/mcp": "workspace:*",
+        "@patina/requirements": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@patina/core",
       "version": "0.0.0",
@@ -104,6 +113,8 @@
     "@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
 
     "@patina/acp": ["@patina/acp@workspace:packages/acp"],
+
+    "@patina/agent": ["@patina/agent@workspace:packages/agent"],
 
     "@patina/core": ["@patina/core@workspace:packages/core"],
 
