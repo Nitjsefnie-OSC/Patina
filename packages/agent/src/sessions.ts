@@ -36,8 +36,11 @@ export class SessionStore {
     for (const file of [path, `${path}-wal`, `${path}-shm`]) refuseLink(file);
     this.#db = new Database(path, { create: true, strict: true });
     const { user_version: version } = this.#db.query("PRAGMA user_version").get() as { user_version: number };
-    if (version > SCHEMA)
+    if (version > SCHEMA) {
+      // Closed first, or Windows keeps the file locked.
+      this.#db.close();
       throw new Error(`${path} was written by a newer Patina. Update Patina, or move the file aside to start afresh.`);
+    }
     this.#db.run("PRAGMA journal_mode = WAL");
     this.#db.run(`PRAGMA user_version = ${SCHEMA}`);
     this.#db.run(
