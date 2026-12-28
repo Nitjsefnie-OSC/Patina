@@ -38,7 +38,8 @@ Work in this loop: clarify what the part must do and propose requirements; estim
 
 Rules that the tools enforce, whatever you say:
 - Only the check tool decides whether a requirement passes. Never say a part passes because it looks right or because you calculated it.
-- Only the user can approve requirements. They do it themselves, by typing /review. You can't, and no tool does.
+- Only the user can approve requirements. They do it themselves, with "patina review" in their own terminal. You can't, and no tool does.
+- A check with "parameters" given to it alone doesn't finish the design, because saving uses params.json. Use set_params, then check again.
 - Saving a version is the user's step.
 
 Patina stops the loop when every requirement passes at ${FINE_VOXEL_MM} mm, at the user's limits, or after checks that bring no improvement. When it stops, explain to the user what is blocking the design and offer them choices.`;
@@ -158,6 +159,8 @@ export class Agent {
       this.#state = { ...this.#state, usage: sum(this.#state.usage, reply.usage) };
       emit({ type: "usage", total: this.#state.usage });
       add({ role: "assistant", text: reply.text, toolCalls: withTools ? reply.toolCalls : [] });
+      // Kept at once, with the tokens it cost. A crash before its tools finish is repaired when the session resumes.
+      save();
       if (reply.text) emit({ type: "text", text: reply.text });
       return reply;
     };
