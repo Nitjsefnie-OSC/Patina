@@ -16,13 +16,15 @@ beforeEach(() => {
     async fetch(request) {
       if (new URL(request.url).pathname !== "/v1/chat/completions") return new Response("no", { status: 404 });
       received.push((await request.json()) as Sent);
-      const message = answers.shift() ?? { role: "assistant", content: "Done." };
+      const { finish = "stop", ...message } = (answers.shift() ?? { role: "assistant", content: "Done." }) as {
+        finish?: string;
+      };
       return Response.json({
         id: "1",
         object: "chat.completion",
         created: 0,
         model: "test",
-        choices: [{ index: 0, message, finish_reason: "stop" }],
+        choices: [{ index: 0, message, finish_reason: finish }],
         usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
       });
     },
@@ -82,7 +84,7 @@ test("sends tool results back with the call they answer, and says that images we
   expect(messages[2]).toMatchObject({ role: "assistant" });
   expect(JSON.stringify(messages[2]?.tool_calls)).toContain("call_1");
   expect(messages[3]).toMatchObject({ role: "tool", tool_call_id: "call_1" });
-  expect(String(messages[3]?.content)).toContain("1 images were made, but not sent to this model.");
+  expect(String(messages[3]?.content)).toContain("1 image was made, but not sent to this model.");
   expect(JSON.stringify(messages)).not.toContain("AAAA");
 });
 
@@ -106,4 +108,27 @@ test("a tool error is sent as an error", () => {
 
 test("names the model for the session record, and never a key", () => {
   expect(model().name).toBe("local/qwen3");
+});
+
+test("doesn't run a call whose arguments can't be read, and says why", async () => {
+  answers.push({
+    role: "assistant",
+    content: "",
+    tool_calls: [
+      { id: "bad", type: "function", function: { name: "build", arguments: "{not json" } },
+      { id: "list", type: "function", function: { name: "build", arguments: "[1, 2]" } },
+    ],
+  });
+  const reply = await model().generate({ system: "", messages: [{ role: "user", text: "Go" }], tools, signal: live() });
+  expect(reply.toolCalls.map((it) => [it.id, it.input, Boolean(it.invalid)])).toEqual([
+    ["bad", {}, true],
+    ["list", {}, true],
+  ]);
+  expect(reply.toolCalls[0]?.invalid).toContain("Nothing was run.");
+});
+
+test("says when a reply was cut off at the length limit", async () => {
+  answers.push({ role: "assistant", content: "The bracket needs", finish: "length" });
+  const reply = await model().generate({ system: "", messages: [{ role: "user", text: "Go" }], tools, signal: live() });
+  expect(reply.cutOff).toBe(true);
 });

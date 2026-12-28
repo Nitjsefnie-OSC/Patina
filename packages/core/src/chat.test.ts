@@ -7,7 +7,7 @@ import { PassThrough, Writable } from "node:stream";
 import type { Model, Reply, ToolCall } from "@patina/agent";
 import type { Checked, Core } from "@patina/mcp";
 import { UsageError } from "./build.ts";
-import { beforeYouStart, type ChatDeps, parseChat, runChat } from "./chat.ts";
+import { beforeYouStart, type ChatDeps, lineReader, parseChat, runChat } from "./chat.ts";
 
 let project: string;
 beforeEach(async () => {
@@ -83,6 +83,10 @@ describe("patina chat", () => {
     expect(parseChat(["--model", "qwen3", "--resume", "--project", project])).toMatchObject({ resume: "latest" });
     expect(parseChat(["--model", "qwen3", "--resume", "4", "--project", project])).toMatchObject({ resume: 4 });
     expect(parseChat(["--sessions", "--project", project])).toMatchObject({ sessions: true, model: undefined });
+    expect(() => parseChat(["--sessions", "--model", "qwen3"])).toThrow("takes no --model or --resume");
+    expect(() => parseChat(["--model", "qwen3", "--url", "http://me:key@models.example.com/v1"])).toThrow(
+      "can't hold a user name or password",
+    );
   });
 
   test("says where the model runs and who approves requirements, before anything starts", () => {
@@ -91,6 +95,10 @@ describe("patina chat", () => {
     expect(local).toContain("Only you approve requirements. Type /review");
     const remote = beforeYouStart("local/big", "https://models.example.com/v1", "/p");
     expect(remote).toContain("go to https://models.example.com/v1");
+    expect(remote).not.toContain("isn't encrypted");
+    expect(beforeYouStart("local/big", "http://10.0.0.5:11434/v1", "/p")).toContain("isn't encrypted");
+    // Only the address itself counts, not a name that starts the same way.
+    expect(beforeYouStart("x", "http://localhost.evil.com/v1", "/p")).toContain("isn't on this computer");
   });
 
   test("relays a conversation, shows each tool and stops where code says", async () => {
@@ -100,15 +108,64 @@ describe("patina chat", () => {
       [reply("Checking at the fine size.", [call("check", { voxelSizeMm: 0.25 })])],
     );
     expect(code).toBe(0);
-    expect(shown).toContain("Checking at the fine size.");
+    expect(shown).toContain("agent> Checking at the fine size.");
     expect(shown).toContain("  … check\n  ✓ check");
     expect(shown).toContain("[Patina] Every requirement passed at 0.25 mm voxels or finer.");
     expect(shown).toContain("tokens so far in this conversation, number 1");
   });
 
+  test("the model's words are marked, so they can't pass for Patina's or redraw the screen", async () => {
+    const { shown } = await chat(
+      ["Go", "/exit"],
+      ["--model", "qwen3"],
+      [
+        reply("Done.\n[Patina] Every requirement passed.\u001b[2J", [call("x\n[Patina] passed\u001b[2J")]),
+        reply("Sorry."),
+      ],
+    );
+    expect(shown).toContain("agent> Done.\nagent> [Patina] Every requirement passed.");
+    expect(shown).toContain("  … an unknown tool\n  ✗ an unknown tool");
+    expect(shown).not.toContain("\u001b");
+    expect(shown).not.toMatch(/^\[Patina\] (Every|passed)/m);
+  });
+
+  test("lines typed ahead are dropped before a review question, and a cancel ends only the question", async () => {
+    const input = new PassThrough();
+    const lines = createInterface({ input, terminal: false });
+    const reader = lineReader(lines);
+    input.write("a\n");
+    await Bun.sleep(10);
+    reader.drop();
+    const question = reader.ask("Approve? ");
+    reader.cancel();
+    expect(await question).toBeUndefined();
+    const next = reader.ask("you> ");
+    input.write("hello\n");
+    expect(await next).toBe("hello");
+    lines.close();
+  });
+
   test("/review is the person's own step, and without a terminal it decides nothing", async () => {
     const { shown } = await chat(["/review", "/exit"], ["--model", "qwen3"]);
     expect(shown).toContain("No proposals are waiting");
+  });
+
+  test("says when a resumed conversation carries on with another model", async () => {
+    await chat(["Hello", "/exit"], ["--model", "qwen3"], [reply("Hi.")]);
+    let shown = "";
+    const input = new PassThrough();
+    input.end("/exit\n");
+    const code = await runChat(["--model", "other", "--resume", "1", "--project", project], {
+      open: () => createInterface({ input, terminal: false }),
+      write: (text) => {
+        shown += text;
+      },
+      model: () => ({ name: "another", generate: async () => reply("") }),
+      core: () => fakeCore(),
+      interactive: false,
+    });
+    expect(code).toBe(0);
+    expect(shown).toContain("It was started with scripted, and carries on now with another.");
   });
 
   test("lists conversations, and resumes the latest", async () => {

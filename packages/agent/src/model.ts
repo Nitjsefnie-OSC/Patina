@@ -1,7 +1,13 @@
 // What the loop needs from an AI model. Each provider gets an adapter to this, so the loop doesn't depend on one.
 
 /** A tool the model asked to run, with its own id so that the result can be matched to it. */
-export type ToolCall = { id: string; name: string; input: Record<string, unknown> };
+export type ToolCall = {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** Set when the model's arguments couldn't be read. The tool isn't called, and this is the model's answer. */
+  invalid?: string;
+};
 
 export type Image = { mediaType: string; base64: string };
 
@@ -24,7 +30,13 @@ export type Request = {
   signal: AbortSignal;
 };
 
-export type Reply = { text: string; toolCalls: ToolCall[]; usage: Usage };
+export type Reply = {
+  text: string;
+  toolCalls: ToolCall[];
+  usage: Usage;
+  /** The model stopped because it reached its length limit, so the reply may be incomplete. */
+  cutOff?: boolean;
+};
 
 export interface Model {
   /** Such as "ollama/qwen3", for the session record. Never a key. */

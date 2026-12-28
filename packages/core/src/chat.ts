@@ -56,10 +56,15 @@ export function parseChat(args: string[]): ChatOptions {
   const project = resolve(values.project);
   if (!statSync(project, { throwIfNoEntry: false })?.isDirectory())
     throw new UsageError(`There is no folder at ${project}.`);
+  if (values.sessions && (values.model || values.resume))
+    throw new UsageError('"--sessions" only lists conversations, so it takes no --model or --resume.');
   if (!values.sessions && !values.model)
     throw new UsageError('Name the model to use, such as "--model qwen3". "ollama list" shows the ones you have.');
   if (!/^https?:\/\//.test(values.url))
     throw new UsageError(`--url must start with http:// or https://, not "${values.url}".`);
+  const address = URL.canParse(values.url) ? new URL(values.url) : undefined;
+  if (address?.username || address?.password)
+    throw new UsageError("--url can't hold a user name or password, because Patina shows the address and saves it.");
   return { project, model: values.model, url: values.url, resume, sessions: values.sessions };
 }
 
@@ -76,7 +81,9 @@ export function beforeYouStart(model: string, url: string, project: string): str
     local
       ? "- The model runs on this computer, so nothing you write or Patina sends it leaves it."
       : `- The model isn't on this computer. Your messages, the model code, results and the requirements go to ${url}.`,
+    ...(local || url.startsWith("https://") ? [] : ["- That address uses http, so what goes there isn't encrypted."]),
     "- The model works only through Patina's tools. Code decides whether a requirement passes and when to stop.",
+    '- Lines starting "agent>" are the model\'s words. Lines starting "[Patina]" are Patina\'s own.',
     "- Only you approve requirements. Type /review to see what the agent proposed.",
     "",
     "Describe the part you need. Ctrl-C stops the agent's current work. /exit or Ctrl-D ends the conversation.",
@@ -84,7 +91,7 @@ export function beforeYouStart(model: string, url: string, project: string): str
 }
 
 /** Lines typed at the terminal, queued as they arrive so that piped input isn't lost. */
-function lineReader(lines: Interface) {
+export function lineReader(lines: Interface) {
   const queued: string[] = [];
   let closed = false;
   let waiting: ((line: string | undefined) => void) | undefined;
@@ -96,7 +103,7 @@ function lineReader(lines: Interface) {
     closed = true;
     waiting?.(undefined);
   });
-  return (prompt: string) =>
+  const ask = (prompt: string) =>
     new Promise<string | undefined>((done) => {
       if (!closed) {
         lines.setPrompt(prompt);
@@ -109,17 +116,37 @@ function lineReader(lines: Interface) {
         done(value);
       };
     });
+  return {
+    ask,
+    /** Forgets lines typed ahead, so that one typed while the agent worked can't answer a question not yet shown. */
+    drop: () => queued.splice(0),
+    /** Ends the question being asked, as if the input had ended, without ending the input. */
+    cancel: () => waiting?.(undefined),
+  };
 }
+
+/** Tool names come from the model, so only plain names are shown. */
+const toolName = (name: string) => (/^[A-Za-z0-9_.-]{1,64}$/.test(name) ? name : "an unknown tool");
+
+/** Marks every line, so that the model's words can't pass for Patina's. */
+const said = (text: string) =>
+  `${printable(text)
+    .trimEnd()
+    .split("\n")
+    .map((line) => `agent> ${line}`)
+    .join("\n")}\n`;
 
 /** Shows the agent's work in words, never by colour alone. */
 function show(write: (text: string) => void) {
   return (event: AgentEvent) => {
-    if (event.type === "text") write(`${printable(event.text).trimEnd()}\n`);
-    else if (event.type === "tool") write(`  … ${event.name}\n`);
+    if (event.type === "text") write(said(event.text));
+    else if (event.type === "tool") write(`  … ${toolName(event.name)}\n`);
     else if (event.type === "result" && event.isError)
-      write(`  ✗ ${event.name}: ${printable(event.text.split("\n")[0] ?? "")}\n`);
-    else if (event.type === "result") write(`  ✓ ${event.name}\n`);
-    else if (event.type === "progress" && event.message) write(`    ${printable(event.message)}\n`);
+      write(`  ✗ ${toolName(event.name)}: ${printable(event.text.split("\n")[0] ?? "")}\n`);
+    else if (event.type === "result") write(`  ✓ ${toolName(event.name)}\n`);
+    else if (event.type === "progress" && event.message)
+      write(`    ${printable(event.message).replace(/\s+/g, " ")}\n`);
+    else if (event.type === "notice") write(`[Patina] ${event.message}\n`);
   };
 }
 
@@ -177,23 +204,41 @@ export async function runChat(args: string[], deps: ChatDeps = terminal): Promis
     }
     if (sessionId !== undefined)
       deps.write(`Resuming conversation ${sessionId}, with ${agent.messages.length} messages.\n`);
+    const earlier = sessionId === undefined ? undefined : store.list().find((it) => it.id === sessionId)?.model;
+    if (earlier && earlier !== model.name)
+      deps.write(`It was started with ${earlier}, and carries on now with ${model.name}.\n`);
     const lines = deps.open();
-    const ask = lineReader(lines);
+    const reader = lineReader(lines);
     let running: AbortController | undefined;
-    lines.on("SIGINT", () => {
+    let reviewing = false;
+    const interrupt = () => {
       if (running && !running.signal.aborted) {
         deps.write("\nStopping.\n");
         running.abort();
-      } else lines.close();
-    });
+      } else if (reviewing) reader.cancel();
+      else lines.close();
+    };
+    // readline only sees Ctrl-C at a terminal. With piped input, the process gets the signal instead.
+    lines.on("SIGINT", interrupt);
+    const piped = process.stdin.isTTY ? undefined : interrupt;
+    if (piped) process.on("SIGINT", piped);
     try {
       for (;;) {
-        const text = await ask("\nyou> ");
+        const text = await reader.ask("\nyou> ");
         if (text === undefined || text.trim() === "/exit") break;
         if (!text.trim()) continue;
         if (text.trim() === "/review") {
           // Typed by the person at the terminal. Nothing the model says can lead here.
-          await review(options.project, deps.interactive ? ask : undefined, (line) => deps.write(`${line}\n`));
+          reviewing = true;
+          try {
+            const ask = (question: string) => {
+              reader.drop();
+              return reader.ask(question);
+            };
+            await review(options.project, deps.interactive ? ask : undefined, (line) => deps.write(`${line}\n`));
+          } finally {
+            reviewing = false;
+          }
           continue;
         }
         running = new AbortController();
@@ -204,6 +249,7 @@ export async function runChat(args: string[], deps: ChatDeps = terminal): Promis
         deps.write(`  (${inputTokens + outputTokens} tokens so far in this conversation, number ${agent.sessionId})\n`);
       }
     } finally {
+      if (piped) process.off("SIGINT", piped);
       lines.close();
       await agent.close();
     }

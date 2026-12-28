@@ -25,6 +25,8 @@ export type AgentEvent =
   | { type: "tool"; name: string; input: Record<string, unknown> }
   | { type: "progress"; name: string; message: string }
   | { type: "result"; name: string; text: string; isError: boolean }
+  /** Patina's own words about the run, never the model's. */
+  | { type: "notice"; message: string }
   | { type: "usage"; total: Usage };
 
 /** Why a run ended. `message` is Patina's own words, for the user. */
@@ -162,6 +164,11 @@ export class Agent {
       // Kept at once, with the tokens it cost. A crash before its tools finish is repaired when the session resumes.
       save();
       if (reply.text) emit({ type: "text", text: reply.text });
+      if (reply.cutOff)
+        emit({
+          type: "notice",
+          message: "The model's reply was cut off at its length limit, so it may be incomplete.",
+        });
       return reply;
     };
 
@@ -210,9 +217,11 @@ export class Agent {
           }
           emit({ type: "tool", name: call.name, input: call.input });
           this.#checked = undefined;
-          const result = await this.#tools.call(call.name, call.input, signal, (message) =>
-            emit({ type: "progress", name: call.name, message }),
-          );
+          const result = call.invalid
+            ? { text: call.invalid, isError: true, images: [] }
+            : await this.#tools.call(call.name, call.input, signal, (message) =>
+                emit({ type: "progress", name: call.name, message }),
+              );
           add({ role: "tool", callId: call.id, name: call.name, ...result });
           emit({ type: "result", name: call.name, text: result.text, isError: result.isError });
           const checked = this.#checked as Checked | BuildFailed | undefined;

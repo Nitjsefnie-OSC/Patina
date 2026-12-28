@@ -173,6 +173,8 @@ bun run patina chat --model qwen3 --resume --project /path/to/project   # carry 
 - **Conversations are saved** in `.patina/session.db`, which Git ignores, and can be resumed.
 - **Before it starts, it says where the model runs.** With a server on this computer, nothing leaves it. With any other address, your messages, the model code, results and requirements go there.
 - **Images aren't sent** to a local model yet, because most can't read them. The tool reply says how many were made.
+- **The model's words are marked** `agent>`, and Patina's own `[Patina]`, so the model can't write a line that looks like a result.
+- **Ollama's context is short by default,** and it drops the start of a long conversation without saying so. Patina's instructions and tools alone need several thousand tokens, so start Ollama with a longer one, such as `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`.
 
 Not tested yet: any real model. Smaller models may not manage the loop at all, which is what the guided mode below is for.
 

@@ -24,8 +24,9 @@ export function toModelMessages(messages: Message[]): ModelMessage[] {
           })),
         ],
       };
-    const unsent = message.images.length
-      ? `\n(${message.images.length} images were made, but not sent to this model.)`
+    const count = message.images.length;
+    const unsent = count
+      ? `\n(${count === 1 ? "1 image was" : `${count} images were`} made, but not sent to this model.)`
       : "";
     const value = `${message.text}${unsent}`;
     return {
@@ -79,11 +80,21 @@ export function localModel(options: { model: string; baseURL?: string }): Model 
       }
       return {
         text: result.text,
-        toolCalls: result.toolCalls.map((call) => ({
-          id: call.toolCallId,
-          name: call.toolName,
-          input: (call.input ?? {}) as Record<string, unknown>,
-        })),
+        toolCalls: result.toolCalls.map((call) => {
+          const input = call.input;
+          const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
+          return {
+            id: call.toolCallId,
+            name: call.toolName,
+            input: isObject ? (input as Record<string, unknown>) : {},
+            ...(call.invalid || !isObject
+              ? {
+                  invalid: `Patina couldn't read the arguments for ${call.toolName}. They must be one JSON object that matches the tool's schema. Nothing was run.`,
+                }
+              : {}),
+          };
+        }),
+        ...(result.finishReason === "length" ? { cutOff: true } : {}),
         usage: { inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 },
       };
     },
