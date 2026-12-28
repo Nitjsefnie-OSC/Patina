@@ -94,6 +94,9 @@ export type RenderRequest = {
 };
 export type Rendered = { ok: true; images: { png: Uint8Array; view: RenderView; mmPerPixel: number }[] };
 
+/** The largest side an image model takes without shrinking it, which also keeps six images to a sensible size. */
+export const MAX_IMAGE_PX = 1568;
+
 /** Named views, as in Patina.Preview. Z is up, and azimuth 0 looks from the front. */
 export const VIEWS: Record<string, RenderView> = {
   front: { azimuthDeg: 0, elevationDeg: 0 },
@@ -379,7 +382,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       description:
         "Runs a structural formula from Patina's verification library, such as AxialStress or CantileverDeflection, " +
         'to size a part before building it. Leave out "formula" to list every formula and its inputs. Each input\'s ' +
-        "name ends with its unit, such as forceN or lengthMm. The answer is an estimate, never a pass, and it is " +
+        "name ends with its unit if it has one, such as forceN or lengthMm. The answer is an estimate, never a pass, and it is " +
         "inconclusive outside the formula's valid range.",
       inputSchema: z.object({
         formula: z.string().trim().min(1).max(100).optional(),
@@ -443,8 +446,8 @@ export function createServer({ project, core }: ServerOptions): McpServer {
           .max(6)
           .optional(),
         section: z.object({ axis: z.enum(["x", "y", "z"]), positionMm: z.number() }).optional(),
-        widthPx: z.number().int().min(64).max(2000).optional(),
-        heightPx: z.number().int().min(64).max(2000).optional(),
+        widthPx: z.number().int().min(64).max(MAX_IMAGE_PX).optional(),
+        heightPx: z.number().int().min(64).max(MAX_IMAGE_PX).optional(),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

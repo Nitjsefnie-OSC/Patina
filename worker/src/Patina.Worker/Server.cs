@@ -84,6 +84,12 @@ public sealed class Server(TextReader input, TextWriter output, ISandbox sandbox
         {
             Fail(request.Id, error.ToError());
         }
+        catch (Exception error)
+        {
+            // A request answered here runs in the read loop, so a mistake in Patina mustn't end the worker.
+            Console.Error.WriteLine(error);
+            Fail(request.Id, ErrorCodes.InternalError, $"Patina could not answer \"{request.Method}\". {error.Message} Try again.");
+        }
         return null;
     }
 

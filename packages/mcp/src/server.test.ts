@@ -786,6 +786,7 @@ describe("render", () => {
       { views: ["sideways"] },
       { views: [{ azimuthDeg: 0, elevationDeg: 91 }] },
       { widthPx: 10 },
+      { widthPx: 1569 },
       { heightPx: 5000 },
       { section: { axis: "w", positionMm: 0 } },
     ]) {

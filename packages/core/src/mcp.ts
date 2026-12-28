@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Core, createServer, serveStdio } from "@patina/mcp";
 import { explain, runBuild, UsageError } from "./build.ts";
@@ -88,11 +88,17 @@ export function projectCore(
       const folder = await mkdtemp(join(tmpdir(), "patina-"));
       try {
         return await withWorker(startWorker, async (worker) => {
+          if (signal.aborted) return { ok: false as const, message: "Drawing the images was cancelled." };
           const running = worker.render({ stlPath: stl, outputFolder: folder, ...request });
           const cancel = () => running.cancel();
           signal.addEventListener("abort", cancel, { once: true });
           try {
             const { images } = await running.result;
+            // Only files in the folder made for this call, whatever the worker says.
+            if (images.some((image) => dirname(resolve(image.path)) !== resolve(folder)))
+              throw new PatinaError({
+                message: "The worker named an image outside its folder. Build again and retry.",
+              });
             const read = images.map(async (image) => ({
               png: await readFile(image.path),
               view: image.view,

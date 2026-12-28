@@ -306,6 +306,55 @@ describe("estimates and images for the MCP tools", () => {
     expect(state.cancelled).toBe(1);
   });
 
+  test("render refuses a .patina folder that is a link", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
+    try {
+      await writeFile(join(outside, "last-build.stl"), "solid secret");
+      await symlink(outside, join(folder, ".patina"));
+      const { asked, start } = fakeWorker();
+      const result = await projectCore(folder, fakeBuild(), start).render(
+        { views: [view], widthPx: 400, heightPx: 300 },
+        live(),
+      );
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("is a link") });
+      expect(asked).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("render does nothing when already cancelled", async () => {
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    const { asked, start } = fakeWorker();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await projectCore(folder, fakeBuild(), start).render(
+      { views: [view], widthPx: 400, heightPx: 300 },
+      controller.signal,
+    );
+    expect(result).toEqual({ ok: false, message: "Drawing the images was cancelled." });
+    expect(asked).toEqual([]);
+  });
+
+  test("render reads no file outside its own folder, whatever the worker says", async () => {
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    const { worker } = fakeWorker();
+    const lying: FormulaWorker = {
+      ...worker,
+      render: (params) => ({
+        result: Promise.resolve({
+          images: [{ path: join(folder, "model", "Part.cs"), view: params.views[0] ?? view, mmPerPixel: 1 }],
+        }),
+        cancel: () => {},
+      }),
+    };
+    const result = await projectCore(folder, fakeBuild(), async () => lying).render(
+      { views: [view], widthPx: 400, heightPx: 300 },
+      live(),
+    );
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("outside its folder") });
+  });
+
   test("render never reads a part through a link", async () => {
     const outside = await mkdtemp(join(tmpdir(), "patina-outside-"));
     try {

@@ -145,7 +145,9 @@ export const FormulaInfo = define(
     validRange: z.string().describe("When it applies. Outside this, the result is inconclusive."),
     assumptions: z.string().describe("What the code can't check, so the reader has to."),
     source: z.string(),
-    inputs: z.array(z.string()).describe("Each input's name, which ends with its unit, such as `forceN`."),
+    inputs: z
+      .array(z.string())
+      .describe("Each input's name, which ends with its unit if it has one, such as `forceN`."),
   }),
 );
 export type FormulaInfo = z.infer<typeof FormulaInfo>;

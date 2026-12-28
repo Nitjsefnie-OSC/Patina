@@ -12,7 +12,19 @@ internal static class Estimator
 {
     private sealed record Known(string Id, MethodInfo Method, Formula Formula, string[] Inputs);
 
-    private static readonly IReadOnlyList<Known> Formulas = [.. Find()];
+    private static readonly IReadOnlyList<Known> Formulas = Checked([.. Find()]);
+
+    /// <summary>An overload, or a formula method without its Formula field, would be offered wrongly or not at all.</summary>
+    private static IReadOnlyList<Known> Checked(IReadOnlyList<Known> found)
+    {
+        if (found.GroupBy(it => it.Id, StringComparer.OrdinalIgnoreCase).FirstOrDefault(it => it.Count() > 1) is { } twice)
+            throw new InvalidOperationException($"StructuralFormulas has more than one {twice.Key}. Give each formula its own name.");
+        var numeric = typeof(StructuralFormulas).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Where(it => it.ReturnType == typeof(Estimate) && it.GetParameters().All(p => p.ParameterType == typeof(double)));
+        if (numeric.FirstOrDefault(it => found.All(known => known.Method != it)) is { } lost)
+            throw new InvalidOperationException($"StructuralFormulas.{lost.Name} has no {lost.Name}Formula field, so it can't be offered.");
+        return found;
+    }
 
     private static IEnumerable<Known> Find()
     {
