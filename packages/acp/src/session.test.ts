@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 /** A scripted person: sends `messages` in order, answers permission requests with `answer`. */
-function person(messages: string[], answer?: (permission: Permission) => string | undefined) {
+function person(messages: string[], answer?: (permission: Permission, turn: AbortController) => string | undefined) {
   const events: AgentEvent[] = [];
   const asked: Permission[] = [];
   const turns: AbortController[] = [];
@@ -28,7 +28,7 @@ function person(messages: string[], answer?: (permission: Permission) => string 
     show: (event) => events.push(event),
     choose: async (permission) => {
       asked.push(permission);
-      return answer?.(permission);
+      return answer?.(permission, turns.at(-1) as AbortController);
     },
     turn: () => {
       const controller = new AbortController();
@@ -125,6 +125,7 @@ describe("talking to an agent", () => {
       {
         title: "Delete model/Bracket.cs",
         kind: "delete",
+        input: '{\n  "command": "rm model/Bracket.cs\\u001b[2J"\n}',
         options: [
           { id: "yes", name: "Allow", kind: "allow_once" },
           { id: "no", name: "Reject", kind: "reject_once" },
@@ -134,24 +135,50 @@ describe("talking to an agent", () => {
     expect(yes.text()).toBe("chose yes");
   });
 
-  test("refuses when the person gives no answer, or one the agent didn't offer", async () => {
+  test("refuses with the agent's own reject option when the person gives no answer, or one it didn't offer", async () => {
     const none = person(["ask"], () => undefined);
     await run(none.conversation);
-    expect(none.text()).toBe("chose nothing");
+    expect(none.text()).toBe("chose no");
     const other = person(["ask"], () => "allow_always_please");
     await run(other.conversation);
-    expect(other.text()).toBe("chose nothing");
+    expect(other.text()).toBe("chose no");
+  });
+
+  test("answers cancelled when the turn is stopped during a question, whatever the person then says", async () => {
+    let signal: AbortSignal | undefined;
+    const it = person(["ask"], (_permission, turn) => {
+      turn.abort();
+      return "yes";
+    });
+    const choose = it.conversation.choose;
+    it.conversation.choose = (permission, stopped) => {
+      signal = stopped;
+      return choose(permission, stopped);
+    };
+    await run(it.conversation);
+    expect(signal?.aborted).toBe(true);
+    expect(it.text()).toBe("chose nothing");
+  });
+
+  test("carries on after a turn that fails", async () => {
+    const it = person(["fail", "after"]);
+    expect(await run(it.conversation)).toEqual({ ok: true });
+    expect(it.events[0]).toMatchObject({
+      type: "failed",
+      message: expect.stringContaining("Test Agent gave an error"),
+    });
+    expect(it.text()).toBe("echo: after");
   });
 
   test("stops the current turn when the person asks, and carries on", async () => {
     const it = person(["wait", "after"]);
     const talking = run(it.conversation);
-    while (!it.turns.length) await Bun.sleep(5);
-    await Bun.sleep(50);
+    // Once the agent says it is waiting, the stop can't arrive before the turn it stops.
+    while (!it.text().includes("waiting")) await Bun.sleep(5);
     it.turns[0]?.abort();
     expect(await talking).toEqual({ ok: true });
-    expect(it.events[0]).toEqual({ type: "stopped", reason: "cancelled" });
-    expect(it.text()).toBe("echo: after");
+    expect(it.events[1]).toEqual({ type: "stopped", reason: "cancelled" });
+    expect(it.text()).toBe("waitingecho: after");
   });
 
   test("tells the person to sign in with the agent's own command, and never signs in itself", async () => {
@@ -186,7 +213,7 @@ describe("talking to an agent", () => {
     const controller = new AbortController();
     const it = person(["wait"]);
     const talking = run(it.conversation, [], controller.signal);
-    while (!it.turns.length) await Bun.sleep(5);
+    while (!it.text().includes("waiting")) await Bun.sleep(5);
     controller.abort();
     expect(await talking).toEqual({ ok: true });
   });

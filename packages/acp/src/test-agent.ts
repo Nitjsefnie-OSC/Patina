@@ -2,7 +2,7 @@
 /**
  * A stand-in for an ACP agent, for tests only. What it does depends on the message it gets:
  * "servers" sends back what Patina offered it, "ask" asks for permission, "wait" runs until it is cancelled,
- * "crash" exits, "tools" reports a tool call and a plan, and "patina" calls Patina's tools over MCP.
+ * "fail" fails that turn, "crash" exits, "tools" reports a tool call and a plan, and "patina" calls Patina's tools over MCP.
  * Anything else is echoed. "--auth" makes it ask for a sign-in, and "--protocol N" sets its ACP version.
  */
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
@@ -38,14 +38,22 @@ const app = agent({ name: "test-agent" })
     else if (text === "ask") {
       const answer = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: "call-1", title: "Delete model/Bracket.cs", kind: "delete" },
+        toolCall: {
+          toolCallId: "call-1",
+          title: "Delete model/Bracket.cs",
+          kind: "delete",
+          rawInput: { command: "rm model/Bracket.cs\u001b[2J" },
+        },
         options: [
           { optionId: "yes", name: "Allow", kind: "allow_once" },
           { optionId: "no", name: "Reject", kind: "reject_once" },
         ],
       });
       await say(answer.outcome.outcome === "selected" ? `chose ${answer.outcome.optionId}` : "chose nothing");
+    } else if (text === "fail") {
+      throw new Error("The model is overloaded.");
     } else if (text === "wait") {
+      await say("waiting");
       await new Promise<void>((resolve) => waiting.set(params.sessionId, resolve));
       return { stopReason: "cancelled" };
     } else if (text === "crash") {

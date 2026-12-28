@@ -6,6 +6,7 @@ import {
   type PermissionOptionKind,
   PROTOCOL_VERSION,
   RequestError,
+  type RequestPermissionRequest,
   type SessionUpdate,
   type StopReason,
   type ToolCallStatus,
@@ -17,12 +18,16 @@ export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool"; id: string; title?: string; status?: ToolCallStatus }
   | { type: "plan"; steps: string[] }
-  | { type: "stopped"; reason: StopReason };
+  | { type: "stopped"; reason: StopReason }
+  /** A turn that failed. The conversation carries on. */
+  | { type: "failed"; message: string };
 
 /** A step the agent wants to take, and the answers it offers. */
 export type Permission = {
   title: string;
   kind?: ToolKind;
+  /** What the step would run or change, as the agent describes it, if it says. */
+  input?: string;
   options: { id: string; name: string; kind: PermissionOptionKind }[];
 };
 
@@ -31,7 +36,10 @@ export type Conversation = {
   /** The next message to send, or undefined to finish. */
   next(): Promise<string | undefined>;
   show(event: AgentEvent): void;
-  /** The id of the option the person chose, or undefined to refuse. Only the person answers this. */
+  /**
+   * The id of the option the person chose, or undefined to refuse. Only the person answers this. The signal aborts
+   * when the turn is stopped, and then any answer is ignored.
+   */
   choose(permission: Permission, signal: AbortSignal): Promise<string | undefined>;
   /** A signal that aborts when the person stops the current turn, such as with Ctrl-C. */
   turn(): AbortSignal;
@@ -52,6 +60,23 @@ export type Talked = { ok: true } | { ok: false; message: string };
 
 const AUTH_REQUIRED = -32000;
 const STDERR_LINES = 20;
+const INPUT_CHARACTERS = 2000;
+
+/** What a step would do, as text, from the agent's own description of it. */
+function describeInput(toolCall: RequestPermissionRequest["toolCall"]): string | undefined {
+  const parts: string[] = [];
+  if (toolCall.rawInput !== undefined && toolCall.rawInput !== null)
+    parts.push(typeof toolCall.rawInput === "string" ? toolCall.rawInput : JSON.stringify(toolCall.rawInput, null, 2));
+  for (const item of toolCall.content ?? []) {
+    if (item.type === "content" && item.content.type === "text") parts.push(item.content.text);
+    else if (item.type === "diff") parts.push(`Changes ${item.path}`);
+  }
+  if (!parts.length) return undefined;
+  const text = parts.join("\n");
+  return text.length > INPUT_CHARACTERS
+    ? `${text.slice(0, INPUT_CHARACTERS)}\n… (${text.length} characters in all)`
+    : text;
+}
 
 /**
  * Starts an installed agent over ACP, with Patina's tools, and relays a conversation with it. Patina offers the agent
@@ -84,15 +109,29 @@ export async function talk({ agent, project, tools, conversation, signal }: Talk
       await running.stdin.end();
     },
   });
+  // The turn under way, so that stopping it also ends any question it asked.
+  const turn: { signal?: AbortSignal } = {};
   const app = client({ name: "patina" })
     .onRequest(methods.client.session.requestPermission, async ({ params, signal: asked }) => {
       const options = params.options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind }));
-      const permission = { title: params.toolCall.title ?? "An unnamed step", options };
-      const kind = params.toolCall.kind;
-      const chosen = await conversation.choose(kind ? { ...permission, kind } : permission, asked);
-      // Anything but one of the agent's own options is a refusal.
-      if (asked.aborted || !options.some((it) => it.id === chosen)) return { outcome: { outcome: "cancelled" } };
-      return { outcome: { outcome: "selected", optionId: chosen as string } };
+      const { kind } = params.toolCall;
+      const input = describeInput(params.toolCall);
+      const permission: Permission = {
+        title: params.toolCall.title ?? "An unnamed step",
+        options,
+        ...(kind ? { kind } : {}),
+        ...(input ? { input } : {}),
+      };
+      const stopped = AbortSignal.any([asked, ...(turn.signal ? [turn.signal] : [])]);
+      const chosen = stopped.aborted ? undefined : await conversation.choose(permission, stopped);
+      // After a stop, ACP says every open question is answered "cancelled", whatever the person typed.
+      if (stopped.aborted) return { outcome: { outcome: "cancelled" } };
+      if (options.some((it) => it.id === chosen))
+        return { outcome: { outcome: "selected", optionId: chosen as string } };
+      // Anything else refuses, with the agent's own option for that where it offers one.
+      const refuse =
+        options.find((it) => it.kind === "reject_once") ?? options.find((it) => it.kind === "reject_always");
+      return refuse ? { outcome: { outcome: "selected", optionId: refuse.id } } : { outcome: { outcome: "cancelled" } };
     })
     .onNotification(methods.client.session.update, ({ params }) => {
       const event = describe(params.update);
@@ -102,7 +141,7 @@ export async function talk({ agent, project, tools, conversation, signal }: Talk
   signal?.addEventListener("abort", end, { once: true });
   try {
     const work = app.connectWith(ndJsonStream(input, running.stdout), (agentSide) =>
-      converse(agentSide, { agent, project, command, args, conversation }),
+      converse(agentSide, { agent, project, command, args, conversation, turn }),
     );
     // An agent that exits mid-request would otherwise leave the request waiting.
     const exited = running.exited.then(() => {
@@ -140,7 +179,12 @@ async function converse(
     command,
     args,
     conversation,
-  }: Pick<TalkOptions, "agent" | "project" | "conversation"> & { command: string; args: string[] },
+    turn: current,
+  }: Pick<TalkOptions, "agent" | "project" | "conversation"> & {
+    command: string;
+    args: string[];
+    turn: { signal?: AbortSignal };
+  },
 ): Promise<Talked> {
   const initialized = await agentSide.request(methods.agent.initialize, {
     protocolVersion: PROTOCOL_VERSION,
@@ -158,19 +202,30 @@ async function converse(
     for (let text = await conversation.next(); text !== undefined; text = await conversation.next()) {
       if (!text.trim()) continue;
       const turn = conversation.turn();
-      const cancel = () => void agentSide.notify(methods.agent.session.cancel, { sessionId: session.sessionId });
+      current.signal = turn;
+      const cancel = () => {
+        agentSide.notify(methods.agent.session.cancel, { sessionId: session.sessionId }).catch(() => {});
+      };
       turn.addEventListener("abort", cancel, { once: true });
       try {
-        void session.prompt(text);
+        // Its result also comes through nextUpdate as a stop. Its error doesn't, so it is raced with the updates.
+        const prompting = session.prompt(text);
+        const failed = prompting.then(() => new Promise<never>(() => {}));
+        failed.catch(() => {});
         for (;;) {
-          const message = await session.nextUpdate();
+          const message = await Promise.race([session.nextUpdate(), failed]);
           if (message.kind === "stop") {
             conversation.show({ type: "stopped", reason: message.stopReason });
             break;
           }
         }
+      } catch (error) {
+        // One failed turn doesn't end the conversation, unless it needs a sign-in or the connection has gone.
+        if (!(error instanceof RequestError) || error.code === AUTH_REQUIRED) throw error;
+        conversation.show({ type: "failed", message: `${agent.name} gave an error: ${error.message}` });
       } finally {
         turn.removeEventListener("abort", cancel);
+        current.signal = undefined;
       }
     }
     return { ok: true as const };

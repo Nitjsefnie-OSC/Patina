@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { PassThrough, Writable } from "node:stream";
 import type { FoundAgent } from "@patina/acp";
 import { talk } from "@patina/acp";
-import { type AgentDeps, listAgents, parseAgent, runAgentCommand } from "./agent.ts";
+import { type AgentDeps, listAgents, parseAgent, runAgentCommand, terminalConversation } from "./agent.ts";
 import { UsageError } from "./build.ts";
 
 const TEST_AGENT = join(import.meta.dir, "..", "..", "acp", "src", "test-agent.ts");
@@ -99,11 +99,15 @@ describe("patina agent", () => {
   });
 
   test("asks the person which answer to give, with numbered choices", async () => {
-    const { shown } = await typing(["ask", "2", "ask", "9"]);
-    expect(shown).toContain("The agent asks to: Delete model/Bracket.cs (delete)\n  1. Allow\n  2. Reject");
+    const { shown } = await typing(["ask", "1", "ask", "9"]);
+    expect(shown).toContain(
+      "The agent asks to: Delete model/Bracket.cs (delete)\n" +
+        '    {\n      "command": "rm model/Bracket.cs\\u001b[2J"\n    }\n' +
+        "  1. Allow (allows it this time)\n  2. Reject (refuses it this time)",
+    );
+    expect(shown).toContain("chose yes");
+    // A number that isn't offered refuses, with the agent's own reject option.
     expect(shown).toContain("chose no");
-    // A number that isn't offered refuses.
-    expect(shown).toContain("chose nothing");
   });
 
   test("shows tool steps and plans as words, not colour", async () => {
@@ -114,6 +118,47 @@ describe("patina agent", () => {
     expect(shown).toContain("  … build");
     expect(shown).toContain("  ✓ done: build");
     expect(shown).not.toContain("secret thoughts");
+  });
+
+  test("answers every line of piped input, even when it all arrives at once", async () => {
+    const input = new PassThrough();
+    input.end("hello\nask\n1\nagain\n");
+    let shown = "";
+    const sink = new Writable({
+      write(chunk, _encoding, done) {
+        shown += chunk.toString();
+        done();
+      },
+    });
+    const code = await runAgentCommand(["opencode", "--project", project], {
+      find: () => [stand_in],
+      talk,
+      open: () => createInterface({ input, output: sink, terminal: false }),
+      write: (text) => {
+        shown += text;
+      },
+    });
+    expect(code).toBe(0);
+    expect(shown).toContain("echo: hello");
+    expect(shown).toContain("chose yes");
+    expect(shown).toContain("echo: again");
+  });
+
+  test("a second Ctrl-C ends a turn the agent won't stop", async () => {
+    const lines = createInterface({ input: new PassThrough(), terminal: false });
+    let ended = 0;
+    const conversation = terminalConversation(
+      lines,
+      () => {},
+      () => ended++,
+    );
+    const turn = conversation.turn();
+    lines.emit("SIGINT");
+    expect(turn.aborted).toBe(true);
+    expect(ended).toBe(0);
+    lines.emit("SIGINT");
+    expect(ended).toBe(1);
+    lines.close();
   });
 
   test("gives the agent Patina's real tools, which it can call", async () => {

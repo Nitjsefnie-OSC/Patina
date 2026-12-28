@@ -69,8 +69,11 @@ export function beforeYouStart(agent: FoundAgent, project: string): string {
   ].join("\n");
 }
 
-/** The terminal side of a conversation: lines from `input`, the agent's words and steps to `output`. */
-export function terminalConversation(lines: Interface, write: (text: string) => void): Conversation {
+/**
+ * The terminal side of a conversation: lines from `lines`, the agent's words and steps to `write`. Lines are queued as
+ * they arrive, so that piped input isn't lost. `end` stops the agent, on a second Ctrl-C during a turn.
+ */
+export function terminalConversation(lines: Interface, write: (text: string) => void, end: () => void): Conversation {
   let turn: AbortController | undefined;
   let midLine = false;
   const say = (text: string) => {
@@ -80,27 +83,44 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
   };
   lines.on("SIGINT", () => {
     if (turn && !turn.signal.aborted) {
-      say("Stopping this turn.");
+      say("Stopping this turn. Press Ctrl-C again to end the conversation.");
       turn.abort();
+    } else if (turn) {
+      say("Ending the conversation.");
+      end();
     } else lines.close();
   });
-  const titles = new Map<string, string>();
+  const queued: string[] = [];
   let closed = false;
-  const closing = new Promise<undefined>((resolve) =>
-    lines.once("close", () => {
-      closed = true;
-      resolve(undefined);
-    }),
-  );
+  let waiting: ((line: string | undefined) => void) | undefined;
+  lines.on("line", (line) => {
+    if (waiting) waiting(line);
+    else queued.push(line);
+  });
+  lines.once("close", () => {
+    closed = true;
+    // A turn under way finishes, so that piped input that has all been read still gets its answers.
+    waiting?.(undefined);
+  });
   /** A typed line, or undefined once the input has ended, by Ctrl-D or the end of a pipe. */
-  const ask = async (prompt: string, signal?: AbortSignal) => {
-    if (closed) return undefined;
-    try {
-      return await Promise.race([lines.question(prompt, signal ? { signal } : {}), closing]);
-    } catch {
-      return undefined;
-    }
-  };
+  const ask = (prompt: string, signal?: AbortSignal) =>
+    new Promise<string | undefined>((resolve) => {
+      if (!closed) {
+        lines.setPrompt(prompt);
+        lines.prompt();
+      }
+      const line = queued.shift();
+      if (line !== undefined || closed || signal?.aborted) return resolve(line);
+      const done = (value: string | undefined) => {
+        waiting = undefined;
+        signal?.removeEventListener("abort", abort);
+        resolve(value);
+      };
+      const abort = () => done(undefined);
+      signal?.addEventListener("abort", abort, { once: true });
+      waiting = done;
+    });
+  const titles = new Map<string, string>();
   return {
     async next() {
       turn = undefined;
@@ -119,15 +139,25 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
         else if (event.title) say(`  … ${title}`);
       } else if (event.type === "plan") {
         say(["  Plan:", ...event.steps.map((step, index) => `  ${index + 1}. ${printable(step)}`)].join("\n"));
+      } else if (event.type === "failed") {
+        say(`  ✗ ${printable(event.message)}`);
       } else if (event.type === "stopped" && event.reason !== "end_turn") {
         say(`  (${STOPPED[event.reason]})`);
       } else if (midLine) say("");
     },
     async choose(permission: Permission, signal: AbortSignal) {
-      const options = permission.options.map((it, index) => `  ${index + 1}. ${printable(it.name)}`);
+      const options = permission.options.map(
+        (it, index) => `  ${index + 1}. ${printable(it.name)} (${KINDS[it.kind] ?? printable(it.kind)})`,
+      );
+      const input = permission.input
+        ? printable(permission.input)
+            .split("\n")
+            .map((line) => `    ${line}`)
+        : [];
       say(
         [
           `The agent asks to: ${printable(permission.title)}${permission.kind ? ` (${permission.kind})` : ""}`,
+          ...input,
           ...options,
           "  Anything else refuses.",
         ].join("\n"),
@@ -141,6 +171,14 @@ export function terminalConversation(lines: Interface, write: (text: string) => 
     },
   };
 }
+
+/** What each kind of answer does, in words, because an option's name alone can mislead. */
+const KINDS: Record<string, string> = {
+  allow_once: "allows it this time",
+  allow_always: "allows it from now on",
+  reject_once: "refuses it this time",
+  reject_always: "refuses it from now on",
+};
 
 const STOPPED = {
   end_turn: "finished",
@@ -176,20 +214,22 @@ export async function runAgentCommand(args: string[], deps: AgentDeps = terminal
   const agent = found.find((it) => it.id === known.id);
   if (!agent) {
     console.error(
-      `${known.name} isn't installed, or your terminal can't find "${known.command}". Install it, ` +
-        `${known.signIn} to sign in, then try again.`,
+      `${known.name} isn't installed, or your terminal can't find "${known.command}". Install it, sign in ` +
+        `(${known.signIn}), then try again.`,
     );
     return 1;
   }
   deps.write(`${beforeYouStart(agent, project)}\n`);
   const lines = deps.open();
+  const ending = new AbortController();
   let result: Talked;
   try {
     result = await deps.talk({
       agent,
       project,
       tools: serverCommand(project),
-      conversation: terminalConversation(lines, deps.write),
+      conversation: terminalConversation(lines, deps.write, () => ending.abort()),
+      signal: ending.signal,
     });
   } finally {
     lines.close();
