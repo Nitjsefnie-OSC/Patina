@@ -238,7 +238,9 @@ export function projectCore(
           try {
             const { images } = await running.result;
             // Only files in the folder made for this call, whatever the worker says.
-            if (images.some((image) => dirname(resolve(image.path)) !== resolve(folder) || image.path === copy))
+            if (
+              images.some((image) => dirname(resolve(image.path)) !== resolve(folder) || resolve(image.path) === copy)
+            )
               throw new PatinaError({
                 message: "The worker named an image outside its folder. Build again and retry.",
               });
