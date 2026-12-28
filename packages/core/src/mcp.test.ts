@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { BuildParams, EstimateParams, RenderParams, Stage } from "@patina/protocol";
 import type { runBuild } from "./build.ts";
 import { UsageError } from "./build.ts";
-import { type FormulaWorker, LAST_BUILD, parseMcp, projectCore } from "./mcp.ts";
+import { type FormulaWorker, LAST_BUILD, LAST_BUILD_INFO, parseMcp, projectCore } from "./mcp.ts";
 import { PatinaError } from "./worker.ts";
 
 let folder: string;
@@ -269,7 +269,12 @@ describe("checks for the MCP tools", () => {
     expect(result.summary).toBe("0 of 1 requirements passed: 1 failed.");
     expect(seen[0]?.requirements).toMatchObject({ material: "pla-fdm", list: [{ check: "mass" }] });
     expect(stages).toEqual(["compile", "build", "measure"]);
-    expect(existsSync(join(folder, LAST_BUILD))).toBe(false);
+    // Kept, so that render shows the part that was checked.
+    expect(await readFile(join(folder, LAST_BUILD), "utf8")).toBe("solid part");
+    expect(JSON.parse(await readFile(join(folder, LAST_BUILD_INFO), "utf8"))).toMatchObject({
+      from: "check",
+      voxelSizeMm: 0.5,
+    });
   });
 
   test("check says there is nothing to check without requirements, as a requirements problem", async () => {
@@ -460,6 +465,41 @@ describe("estimates and images for the MCP tools", () => {
       live(),
     );
     expect(result).toMatchObject({ ok: false, message: expect.stringContaining("outside its folder") });
+  });
+
+  test("render says which build made the part, and what changed since", async () => {
+    const render = () =>
+      projectCore(folder, fakeBuild(), fakeWorker().start).render(
+        { views: [view], widthPx: 400, heightPx: 300 },
+        live(),
+      );
+    await writeFile(join(folder, "params.json"), JSON.stringify({ Plate: 5 }));
+    await projectCore(folder, fakeBuild(), fakeWorker().start).build(request, () => {}, live());
+    expect(await render()).toMatchObject({
+      ok: true,
+      part: {
+        from: "build",
+        voxelSizeMm: 0.5,
+        sizeMm: [60, 40, 5],
+        parameters: [{ name: "Plate", value: 5 }],
+        changedSince: [],
+      },
+    });
+    await writeFile(join(folder, "params.json"), JSON.stringify({ Plate: 7 }));
+    expect(await render()).toMatchObject({ part: { changedSince: ["params.json"] } });
+    await writeFile(join(folder, "model", "Part.cs"), "// changed\n");
+    expect(await render()).toMatchObject({ part: { changedSince: ["the model", "params.json"] } });
+  });
+
+  test("render admits it doesn't know which build made a part with no record", async () => {
+    await mkdir(join(folder, ".patina"));
+    await writeFile(join(folder, LAST_BUILD), "solid part");
+    const result = await projectCore(folder, fakeBuild(), fakeWorker().start).render(
+      { views: [view], widthPx: 400, heightPx: 300 },
+      live(),
+    );
+    expect(result).toMatchObject({ ok: true });
+    expect(result.ok && result.part).toBeUndefined();
   });
 
   test("render never reads a part through a link", async () => {

@@ -778,6 +778,25 @@ describe("render", () => {
     expect(last?.type === "text" && last.text).toContain("Next:");
   });
 
+  test("says which part the images show, and when it is out of date", async () => {
+    const part = {
+      from: "check" as const,
+      voxelSizeMm: 0.5,
+      sizeMm: [40, 30, 4.5],
+      parameters: [{ name: "Plate", value: 4.5 }],
+    };
+    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedSince: [] } });
+    const fresh = await call("render");
+    expect(fresh.text).toStartWith(
+      "This is the part from the last check, at 0.5 mm voxels: 40.0 × 30.0 × 4.5 mm, Plate=4.5.",
+    );
+    expect(fresh.text).not.toContain("out of date");
+    core.renderResult = async () => ({ ok: true, images: [], part: { ...part, changedSince: ["params.json"] } });
+    expect((await call("render")).text).toContain("It is out of date: params.json changed since.");
+    core.renderResult = async () => ({ ok: true, images: [] });
+    expect((await call("render")).text).toStartWith("Patina has no record of which build made this part");
+  });
+
   test("takes named views, angles and a section, and labels each image", async () => {
     const result = await images({
       views: ["front", { azimuthDeg: 30, elevationDeg: 10 }],
@@ -795,7 +814,7 @@ describe("render", () => {
       heightPx: 300,
     });
     const texts = result.content.filter((it) => it.type === "text").map((it) => (it.type === "text" ? it.text : ""));
-    expect(texts[0]).toBe("Azimuth 0°, elevation 0°, cut across y at 5 mm. 0.125 mm per pixel.");
+    expect(texts[1]).toBe("Azimuth 0°, elevation 0°, cut across y at 5 mm. 0.125 mm per pixel.");
     expect(result.content.filter((it) => it.type === "image")).toHaveLength(2);
   });
 

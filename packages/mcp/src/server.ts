@@ -108,7 +108,21 @@ export type RenderRequest = {
   widthPx: number;
   heightPx: number;
 };
-export type Rendered = { ok: true; images: { png: Uint8Array; view: RenderView; mmPerPixel: number }[] };
+/** The part that was drawn: which build or check made it, and what has changed since. */
+export type DrawnPart = {
+  from: "build" | "check";
+  voxelSizeMm: number;
+  sizeMm: number[];
+  parameters: { name: string; value: number }[];
+  /** Such as "the model" or "params.json". Empty when the drawing is up to date. */
+  changedSince: string[];
+};
+export type Rendered = {
+  ok: true;
+  images: { png: Uint8Array; view: RenderView; mmPerPixel: number }[];
+  /** Missing when Patina has no record of which build made the part. */
+  part?: DrawnPart;
+};
 
 /** The largest side an image model takes without shrinking it, which also keeps six images to a sensible size. */
 export const MAX_IMAGE_PX = 1568;
@@ -514,7 +528,7 @@ export function createServer({ project, core }: ServerOptions): McpServer {
       if (!result.ok)
         return reply([result.message, "Next: build the part, or choose other views, then draw it again."], true);
       const cut = section ? `, cut across ${section.axis} at ${section.positionMm} mm` : "";
-      const content: CallToolResult["content"] = [];
+      const content: CallToolResult["content"] = [{ type: "text", text: printable(describePart(result.part)) }];
       for (const image of result.images) {
         const { azimuthDeg, elevationDeg } = image.view;
         content.push({
@@ -532,6 +546,22 @@ export function createServer({ project, core }: ServerOptions): McpServer {
   );
 
   return server;
+}
+
+/** Says which part the images show, so that an agent can't mistake an old part for the one it just checked. */
+function describePart(part: DrawnPart | undefined): string {
+  if (!part)
+    return "Patina has no record of which build made this part, so it may be out of date. Build or check again to be sure.";
+  const size = part.sizeMm.map((length) => length.toFixed(1)).join(" × ");
+  const values = part.parameters.map((it) => `${it.name}=${it.value}`).join(" ");
+  const lines = [
+    `This is the part from the last ${part.from}, at ${part.voxelSizeMm} mm voxels: ${size} mm${values ? `, ${values}` : ""}.`,
+  ];
+  if (part.changedSince.length)
+    lines.push(
+      `It is out of date: ${part.changedSince.join(" and ")} changed since. Build or check again to draw the current part.`,
+    );
+  return lines.join(" ");
 }
 
 /** Four significant figures, without a trail of zeros. */

@@ -5,6 +5,7 @@ export type {
   Built,
   Checked,
   Core,
+  DrawnPart,
   Estimated,
   FailureKind,
   FormulaSummary,

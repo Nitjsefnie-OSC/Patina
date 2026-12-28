@@ -1,12 +1,13 @@
 // "patina mcp": serves Patina's tools to the user's own agent, such as Claude Code, over MCP (#30). The tools
 // themselves are in packages/mcp. This file gives them the core's builds and versions.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type Core, createServer, serveStdio } from "@patina/mcp";
+import { type Core, createServer, type DrawnPart, serveStdio } from "@patina/mcp";
+import type { BuildResult } from "@patina/protocol";
 import { explain, runBuild, UsageError } from "./build.ts";
 import { readLimits } from "./project.ts";
 import { describeResults, requirementsFrom, summarise } from "./requirements.ts";
@@ -18,6 +19,69 @@ export const MCP_USAGE = `       patina mcp [--project <folder>]  Serve Patina's
 
 /** Where the latest build's part goes, inside the project's own folder that isn't committed. */
 export const LAST_BUILD = join(".patina", "last-build.stl");
+/** What that part was built from, so that render can say which part it shows. */
+export const LAST_BUILD_INFO = join(".patina", "last-build.json");
+
+type LastBuild = {
+  from: "build" | "check";
+  voxelSizeMm: number;
+  sizeMm: number[];
+  parameters: { name: string; value: number }[];
+  modelSha256: string;
+};
+
+const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+
+/** Copied beside the target and renamed, so that a hard link or a link made meanwhile is replaced, not written through. */
+async function replaceWith(target: string, write: (temporary: string) => Promise<void>) {
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    await write(temporary);
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** Keeps the part from a build or a check, with what it was built from, for render. */
+async function keepLastBuild(project: string, result: BuildResult, modelText: Buffer, from: LastBuild["from"]) {
+  const [stl, info] = [join(project, LAST_BUILD), join(project, LAST_BUILD_INFO)];
+  for (const path of [join(project, ".patina"), stl, info]) await refuseLink(path);
+  await mkdir(join(project, ".patina"), { recursive: true });
+  const { min, max } = result.bounds;
+  const record: LastBuild = {
+    from,
+    voxelSizeMm: result.voxelSizeMm,
+    sizeMm: [max.x - min.x, max.y - min.y, max.z - min.z],
+    parameters: result.parameters.map(({ name, value }) => ({ name, value })),
+    modelSha256: sha256(modelText),
+  };
+  // The record goes first, so that a part never sits beside a record of another one.
+  await rm(info, { force: true });
+  await replaceWith(stl, (temporary) => copyFile(result.stlPath, temporary));
+  await replaceWith(info, (temporary) => writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" }));
+  return stl;
+}
+
+/** Which part the last build is, and what has changed since. Undefined when no record says. */
+async function describeLastBuild(project: string, versions: ProjectVersions): Promise<DrawnPart | undefined> {
+  const path = join(project, LAST_BUILD_INFO);
+  let record: LastBuild;
+  try {
+    await refuseLink(path);
+    record = JSON.parse(await readFile(path, "utf8"));
+    if (!Array.isArray(record.parameters) || !Array.isArray(record.sizeMm)) return undefined;
+  } catch {
+    return undefined;
+  }
+  const changed: string[] = [];
+  const model = await versions.currentModel().catch(() => undefined);
+  if (!model || sha256(model.text) !== record.modelSha256) changed.push("the model");
+  const used = new Map(record.parameters.map((it) => [it.name, it.value]));
+  const saved = await versions.currentParameters().catch(() => undefined);
+  if (!saved || Object.entries(saved).some(([name, value]) => used.get(name) !== value)) changed.push("params.json");
+  return { ...record, changedSince: changed };
+}
 
 export function parseMcp(args: string[]): { project: string } {
   let values: { project: string };
@@ -98,8 +162,14 @@ export function projectCore(
       if (refused) return { ok: false, message: refused, kind: "requirements", codes: [] };
       let modelPath = "The model";
       try {
-        modelPath = (await versions.currentModel()).path;
-        const result = await versions.check({ voxelSizeMm, parameters }, (params) => build(params, signal, onStage));
+        const model = await versions.currentModel();
+        modelPath = model.path;
+        // The part is kept while its folder still exists, so that render shows what was checked.
+        const result = await versions.check({ voxelSizeMm, parameters }, async (params) => {
+          const built = await build(params, signal, onStage);
+          if (!signal.aborted) await keepLastBuild(project, built.result, model.text, "check");
+          return built;
+        });
         if (signal.aborted) throw new PatinaError({ message: "The check was cancelled." });
         return {
           ok: true,
@@ -150,7 +220,8 @@ export function projectCore(
               view: image.view,
               mmPerPixel: image.mmPerPixel,
             }));
-            return { ok: true as const, images: await Promise.all(read) };
+            const part = await describeLastBuild(project, versions);
+            return { ok: true as const, images: await Promise.all(read), ...(part ? { part } : {}) };
           } finally {
             signal.removeEventListener("abort", cancel);
           }
@@ -173,18 +244,7 @@ export function projectCore(
         const params = { modelPath, outputFolder: folder, voxelSizeMm, parameters, limits };
         const { result } = await build(params, signal, onStage);
         if (signal.aborted) throw new PatinaError({ message: "The build was cancelled." });
-        const out = join(project, LAST_BUILD);
-        await refuseLink(join(project, ".patina"));
-        await refuseLink(out);
-        await mkdir(join(project, ".patina"), { recursive: true });
-        // Copied beside it and renamed, so that a hard link or a link made meanwhile is replaced, not written through.
-        const copying = `${out}.${randomUUID()}.tmp`;
-        try {
-          await copyFile(result.stlPath, copying);
-          await rename(copying, out);
-        } finally {
-          await rm(copying, { force: true });
-        }
+        const out = await keepLastBuild(project, result, model.text, "build");
         const { min, max } = result.bounds;
         return {
           ok: true,

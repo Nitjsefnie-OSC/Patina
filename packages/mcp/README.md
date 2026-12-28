@@ -18,11 +18,11 @@ claude mcp add patina -- bun /path/to/patina/packages/core/src/cli.ts mcp --proj
 | `propose_requirements` | Saves a proposed `requirements.yaml` for the user to approve. It never changes the approved file, and no tool can approve it |
 | `write_model` | Creates or changes the one C# file in `model/`, as a whole file or as exact edits |
 | `build` | Compiles and builds the model, with progress and cancelling. Returns compile errors with real PicoGK names, or the volume and size. The part goes to `.patina/last-build.stl` |
-| `check` | Builds the model and checks it against the approved `requirements.yaml`, with progress and cancelling. Each requirement passes, fails, is inconclusive or isn't checked yet, as Patina's code decides. It saves nothing |
+| `check` | Builds the model and checks it against the approved `requirements.yaml`, with progress and cancelling. Each requirement passes, fails, is inconclusive or isn't checked yet, as Patina's code decides. It saves no version, but keeps the part for `render` |
 | `set_params` | Changes values in `params.json`. `null` goes back to the model's default |
 | `compare` | Reports what changed between two saved versions |
 | `estimate` | Runs a structural formula from the verification library, such as `AxialStress`, with its valid range, assumptions and source. With no formula, lists them all. An estimate never passes a requirement, and it's inconclusive outside the formula's range |
-| `render` | Draws the latest build as PNG images, from named views or angles, with an optional section cut. Up to 6 images, returned in the reply |
+| `render` | Draws the part from the latest `build` or `check` as PNG images, from named views or angles, with an optional section cut. Up to 6 images, returned in the reply. It says which part it drew, and whether the model or `params.json` has changed since |
 
 A successful reply ends with a suggested next step, and a refusal says what went wrong and what to change. After a failed build, the advice depends on why: real PicoGK names for a compile error, what a model may use for `PATINA006`, and `params.json` for a parameter the model no longer has. The server also gives connecting agents a short note on how to start. `build` only measures, and its reply says nothing was checked. `check` gives each requirement's outcome, for the voxel size it was built at.
 
@@ -30,7 +30,7 @@ A successful reply ends with a suggested next step, and a refusal says what went
 
 ## Rules the tools enforce
 
-- They write only inside the project folder: `model/`, `params.json`, `.patina/proposals/` and `.patina/last-build.stl`. They refuse to read or write those, or `requirements.yaml`, through a link. Like `patina build`, a build also reads `patina.yaml` from the project or a folder above it, for its limits.
+- They write only inside the project folder: `model/`, `params.json`, `.patina/proposals/`, `.patina/last-build.stl` and `.patina/last-build.json`. They refuse to read or write those, or `requirements.yaml`, through a link. Like `patina build`, a build also reads `patina.yaml` from the project or a folder above it, for its limits.
 - Requirements change only when the user approves a proposal. There is no command for that yet.
 - One build runs at a time.
 - Text from the model is cleaned of control characters before it is returned.
