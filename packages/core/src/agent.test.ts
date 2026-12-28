@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { PassThrough, Writable } from "node:stream";
+import type { FoundAgent } from "@patina/acp";
+import { talk } from "@patina/acp";
+import { type AgentDeps, listAgents, parseAgent, runAgentCommand } from "./agent.ts";
+import { UsageError } from "./build.ts";
+
+const TEST_AGENT = join(import.meta.dir, "..", "..", "acp", "src", "test-agent.ts");
+const bun = Bun.which("bun") ?? process.execPath;
+const stand_in: FoundAgent = {
+  id: "opencode",
+  name: "OpenCode",
+  command: "opencode",
+  args: [TEST_AGENT],
+  signIn: 'run "opencode auth login"',
+  path: bun,
+};
+
+let project: string;
+beforeEach(async () => {
+  project = await mkdtemp(join(tmpdir(), "patina-agent-"));
+});
+afterEach(async () => {
+  await rm(project, { recursive: true, force: true });
+});
+
+/** Runs the command with typed lines, each sent once the terminal asks for it. */
+async function typing(lines: string[], args = ["opencode", "--project", project], found = [stand_in]) {
+  let shown = "";
+  const input = new PassThrough();
+  const prompts = new Writable({
+    write(chunk, _encoding, done) {
+      shown += chunk.toString();
+      done();
+    },
+  });
+  const deps: AgentDeps = {
+    find: () => found,
+    talk,
+    open: () => createInterface({ input, output: prompts, terminal: false }),
+    write: (text) => {
+      shown += text;
+    },
+  };
+  let asked = 0;
+  let done = false;
+  const feeding = (async () => {
+    while (!done) {
+      const count = (shown.match(/(you|choose)> /g) ?? []).length;
+      if (count > asked) {
+        asked = count;
+        const line = lines.shift();
+        // With nothing left to type, the input ends, as with Ctrl-D.
+        if (line === undefined) input.end();
+        else input.write(`${line}\n`);
+      }
+      await Bun.sleep(5);
+    }
+  })();
+  const code = await runAgentCommand(args, deps).finally(() => {
+    done = true;
+  });
+  input.end();
+  await feeding;
+  return { code, shown };
+}
+
+describe("patina agent", () => {
+  test("lists the agents it knows, and which are installed", () => {
+    const text = listAgents([{ ...stand_in, path: "/usr/bin/opencode" }]);
+    expect(text).toContain("✓ installed  opencode  OpenCode (opencode)");
+    expect(text).toContain("✗ not found  gemini    Gemini CLI (gemini)");
+    expect(text).toEndWith('Start one with "patina agent opencode".');
+    expect(listAgents([])).toContain("None of them is installed");
+  });
+
+  test("refuses two names, and a folder that doesn't exist", () => {
+    expect(() => parseAgent(["gemini", "codex"])).toThrow(UsageError);
+    expect(() => parseAgent(["gemini", "--project", join(project, "missing")])).toThrow("There is no folder");
+    expect(parseAgent(["--project", project])).toEqual({ name: undefined, project });
+  });
+
+  test("refuses an agent it doesn't know, and says how to get one that isn't installed", async () => {
+    await expect(typing([], ["cursor", "--project", project])).rejects.toThrow('know an agent called "cursor"');
+    const { code } = await typing([], ["gemini", "--project", project]);
+    expect(code).toBe(1);
+  });
+
+  test("warns about the agent's own tools, then relays a conversation", async () => {
+    const { code, shown } = await typing(["hello", "/exit"]);
+    expect(code).toBe(0);
+    expect(shown).toContain("OpenCode's own tools, such as its shell and file editing, are NOT in that sandbox");
+    expect(shown).toContain("OpenCode handles your login and your plan's usage. Patina never sees either.");
+    expect(shown).toContain("echo: hello");
+  });
+
+  test("asks the person which answer to give, with numbered choices", async () => {
+    const { shown } = await typing(["ask", "2", "ask", "9"]);
+    expect(shown).toContain("The agent asks to: Delete model/Bracket.cs (delete)\n  1. Allow\n  2. Reject");
+    expect(shown).toContain("chose no");
+    // A number that isn't offered refuses.
+    expect(shown).toContain("chose nothing");
+  });
+
+  test("shows tool steps and plans as words, not colour", async () => {
+    const { code, shown } = await typing(["tools"]);
+    // The input ended, as with Ctrl-D, which ends the conversation cleanly.
+    expect(code).toBe(0);
+    expect(shown).toContain("  Plan:\n  1. Build it");
+    expect(shown).toContain("  … build");
+    expect(shown).toContain("  ✓ done: build");
+    expect(shown).not.toContain("secret thoughts");
+  });
+
+  test("gives the agent Patina's real tools, which it can call", async () => {
+    const { shown } = await typing(["patina"]);
+    expect(shown).toContain(
+      "read_docs propose_requirements write_model build check set_params compare estimate render",
+    );
+    expect(shown).toContain("Offset");
+  }, 30_000);
+});

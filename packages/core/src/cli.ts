@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { AGENT_USAGE, runAgentCommand } from "./agent.ts";
 import { BUILD_USAGE, build, parseBuild, UsageError } from "./build.ts";
 import { CONNECT_USAGE, isConnectCommand, runConnectCommand } from "./connect.ts";
 import { versions } from "./index.ts";
@@ -10,6 +11,8 @@ const USAGE = `${BUILD_USAGE}
 ${VERSION_USAGE}
 
 ${CONNECT_USAGE}
+
+${AGENT_USAGE}
 
 ${MCP_USAGE}
 
@@ -23,6 +26,7 @@ export async function run([command, ...rest]: string[]): Promise<number> {
     if (command === "build") return await build(parseBuild(rest));
     if (isVersionCommand(command)) return await runVersionCommand(command, rest);
     if (isConnectCommand(command)) return await runConnectCommand(command, rest);
+    if (command === "agent") return await runAgentCommand(rest);
     if (command === "mcp") return await serveMcp(rest);
     if (command === "--version" && !rest.length) {
       console.log(`patina ${versions.patina} (protocol ${versions.protocol})`);
