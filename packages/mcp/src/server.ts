@@ -56,7 +56,54 @@ export interface Core {
   build(request: BuildRequest, onStage: (stage: Stage) => void, signal: AbortSignal): Promise<Built | BuildFailed>;
   /** Text describing what changed between two saved versions. Throws an error that says what to do if it can't. */
   compare(from: number, to: number): Promise<string>;
+  /** Runs a formula, or lists them all when `formula` is undefined. */
+  estimate(formula: string | undefined, inputs: Record<string, number>): Promise<Estimated | Refused>;
+  /** Draws the part from the latest build. */
+  render(request: RenderRequest, signal: AbortSignal): Promise<Rendered | Refused>;
 }
+
+export type FormulaSummary = {
+  id: string;
+  name: string;
+  expression: string;
+  unit: string;
+  validRange: string;
+  assumptions: string;
+  source: string;
+  inputs: string[];
+};
+
+/** Never a pass. `value` is missing when the formula can't give a trustworthy answer, and the reason says why. */
+export type Estimated = {
+  ok: true;
+  formulas: FormulaSummary[];
+  formula?: FormulaSummary;
+  value?: number;
+  inconclusiveReason?: string;
+};
+
+/** `message` says what was wrong and what to do. */
+export type Refused = { ok: false; message: string };
+
+export type RenderView = { azimuthDeg: number; elevationDeg: number };
+export type RenderRequest = {
+  views: RenderView[];
+  section?: { axis: "x" | "y" | "z"; positionMm: number };
+  widthPx: number;
+  heightPx: number;
+};
+export type Rendered = { ok: true; images: { png: Uint8Array; view: RenderView; mmPerPixel: number }[] };
+
+/** Named views, as in Patina.Preview. Z is up, and azimuth 0 looks from the front. */
+export const VIEWS: Record<string, RenderView> = {
+  front: { azimuthDeg: 0, elevationDeg: 0 },
+  right: { azimuthDeg: 90, elevationDeg: 0 },
+  back: { azimuthDeg: 180, elevationDeg: 0 },
+  left: { azimuthDeg: 270, elevationDeg: 0 },
+  top: { azimuthDeg: 0, elevationDeg: 90 },
+  bottom: { azimuthDeg: 0, elevationDeg: -90 },
+  isometric: { azimuthDeg: 45, elevationDeg: 35.264 },
+};
 
 export type ServerOptions = {
   /** The project folder. The tools never read or write outside it, apart from Patina's own reference files. */
@@ -325,8 +372,118 @@ export function createServer({ project, core }: ServerOptions): McpServer {
     },
   );
 
+  server.registerTool(
+    "estimate",
+    {
+      title: "Estimate with a formula",
+      description:
+        "Runs a structural formula from Patina's verification library, such as AxialStress or CantileverDeflection, " +
+        'to size a part before building it. Leave out "formula" to list every formula and its inputs. Each input\'s ' +
+        "name ends with its unit, such as forceN or lengthMm. The answer is an estimate, never a pass, and it is " +
+        "inconclusive outside the formula's valid range.",
+      inputSchema: z.object({
+        formula: z.string().trim().min(1).max(100).optional(),
+        inputs: z.record(z.string(), z.number()).optional(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ formula, inputs }) => {
+      const result = await core.estimate(formula, inputs ?? {});
+      if (!result.ok)
+        return reply([result.message, "Next: call estimate with no formula to see each one and its inputs."], true);
+      if (!result.formula) {
+        const lines = result.formulas.map(
+          (it) => `- ${it.id}: ${it.name}, ${it.expression}, in ${it.unit}. Inputs: ${it.inputs.join(", ")}`,
+        );
+        return reply([
+          `${result.formulas.length} formulas:`,
+          ...lines,
+          'Next: call estimate with "formula" and every input it lists.',
+        ]);
+      }
+      const it = result.formula;
+      const given = Object.entries(inputs ?? {})
+        .map(([name, value]) => `${name}=${value}`)
+        .join(" ");
+      const answer =
+        result.value === undefined
+          ? [`${it.name}: no value. ${result.inconclusiveReason ?? "The formula can't answer this."}`]
+          : [`${it.name}: ${it.expression} = ${formatNumber(result.value)} ${it.unit}`];
+      return reply([
+        ...answer,
+        `Inputs      ${given}`,
+        `Valid when  ${it.validRange}`,
+        `Assumes     ${it.assumptions}`,
+        `Source      ${it.source}`,
+        "This is an estimate from a formula, never a pass. Only Patina's checks can pass a design.",
+        result.value === undefined
+          ? "Next: change the inputs as the reason says, or build the part and check it instead."
+          : "Next: use it to size the model, then build it.",
+      ]);
+    },
+  );
+
+  server.registerTool(
+    "render",
+    {
+      title: "Draw the part",
+      description:
+        "Draws the part from the latest build as PNG images, for models that accept images. Give named views " +
+        "(front, right, back, left, top, bottom, isometric) or angles, and optionally a section cut across x, y or z " +
+        "at a position in mm, which removes the side nearer the viewer. Up to 6 images. Build first.",
+      inputSchema: z.object({
+        views: z
+          .array(
+            z.union([
+              z.enum(Object.keys(VIEWS) as [string, ...string[]]),
+              z.object({ azimuthDeg: z.number(), elevationDeg: z.number().min(-90).max(90) }),
+            ]),
+          )
+          .min(1)
+          .max(6)
+          .optional(),
+        section: z.object({ axis: z.enum(["x", "y", "z"]), positionMm: z.number() }).optional(),
+        widthPx: z.number().int().min(64).max(2000).optional(),
+        heightPx: z.number().int().min(64).max(2000).optional(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ views, section, widthPx, heightPx }, context) => {
+      const chosen = (views ?? ["isometric"]).map((view) =>
+        typeof view === "string" ? (VIEWS[view] as RenderView) : view,
+      );
+      const request = {
+        views: chosen,
+        ...(section ? { section } : {}),
+        widthPx: widthPx ?? 800,
+        heightPx: heightPx ?? 600,
+      };
+      const result = await core.render(request, context.mcpReq.signal);
+      if (!result.ok)
+        return reply([result.message, "Next: build the part, or choose other views, then draw it again."], true);
+      const cut = section ? `, cut across ${section.axis} at ${section.positionMm} mm` : "";
+      const content: CallToolResult["content"] = [];
+      for (const image of result.images) {
+        const { azimuthDeg, elevationDeg } = image.view;
+        content.push({
+          type: "text",
+          text: `Azimuth ${azimuthDeg}°, elevation ${elevationDeg}°${cut}. ${formatNumber(image.mmPerPixel)} mm per pixel.`,
+        });
+        content.push({ type: "image", data: Buffer.from(image.png).toString("base64"), mimeType: "image/png" });
+      }
+      content.push({
+        type: "text",
+        text: "These show the shape only. Next: change the model if something looks wrong, and build again.",
+      });
+      return { content };
+    },
+  );
+
   return server;
 }
+
+/** Four significant figures, without a trail of zeros. */
+const formatNumber = (value: number) => String(Number(value.toPrecision(4)));
 
 /** Sends a progress notification for each stage, when the client asked for them. */
 function progress(context: ServerContext): (stage: Stage) => void {

@@ -1,6 +1,6 @@
 # Verification
 
-> **Status:** mostly planned. The [mass, size, single body, minimum wall and minimum gap](#level-1-geometry-and-printability) checks and the structural [formulas](#level-2-formulas) are built as libraries, but no command runs them yet. See [what works today](../README.md#what-works-today).
+> **Status:** mostly planned. The [mass, size, single body, minimum wall and minimum gap](#level-1-geometry-and-printability) checks and the structural [formulas](#level-2-formulas) are built as libraries. Agents can run the formulas over MCP as estimates, which never pass a requirement, but no command runs the checks yet. See [what works today](../README.md#what-works-today).
 
 This is the part of Patina that has to be right. Every check runs as ordinary, tested code, and every result says how it was obtained.
 

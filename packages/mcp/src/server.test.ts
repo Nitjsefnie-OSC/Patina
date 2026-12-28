@@ -5,11 +5,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { type CallToolResult, InMemoryTransport } from "@modelcontextprotocol/server";
-import { type BuildRequest, type Built, type Core, createServer, MAX_MODEL_BYTES, type Stage } from "./index.ts";
+import {
+  type BuildRequest,
+  type Built,
+  type Core,
+  createServer,
+  type Estimated,
+  MAX_MODEL_BYTES,
+  type Refused,
+  type Rendered,
+  type RenderRequest,
+  type Stage,
+} from "./index.ts";
 
 const MODEL = "public class Bracket : IDesign\n{\n    float Thickness = 4;\n}\n";
 const approved = "requirements:\n  - { check: mass, max: 120, unit: g }\n";
 const looser = "requirements:\n  - { check: mass, max: 150, unit: g }\n";
+
+const AXIAL = {
+  id: "AxialStress",
+  name: "Axial stress",
+  expression: "σ = F / A",
+  unit: "MPa",
+  validRange: "At least one section width from the nearest load",
+  assumptions: "The load acts through the centre of the section.",
+  source: "Mechanics of Materials, section 2.1",
+  inputs: ["forceN", "areaMm2", "widthMm", "distanceMm"],
+};
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
 const built: Built = {
   ok: true,
@@ -43,6 +66,27 @@ class FakeCore implements Core {
 
   compare(_from: number, _to: number) {
     return this.compareResult();
+  }
+
+  estimates: { formula: string | undefined; inputs: Record<string, number> }[] = [];
+  estimateResult: Estimated | Refused = { ok: true, formulas: [AXIAL], formula: AXIAL, value: 12.5 };
+
+  async estimate(formula: string | undefined, inputs: Record<string, number>) {
+    this.estimates.push({ formula, inputs });
+    return this.estimateResult;
+  }
+
+  renders: RenderRequest[] = [];
+  renderSignals: AbortSignal[] = [];
+  renderResult: () => Promise<Rendered | Refused> = async () => ({
+    ok: true,
+    images: this.renders.at(-1)?.views.map((view) => ({ png: PNG, view, mmPerPixel: 0.125 })) ?? [],
+  });
+
+  render(request: RenderRequest, signal: AbortSignal) {
+    this.renders.push(request);
+    this.renderSignals.push(signal);
+    return this.renderResult();
   }
 }
 
@@ -78,7 +122,7 @@ async function addModel(text = MODEL, file = "Bracket.cs") {
 const readModel = (file = "Bracket.cs") => readFile(join(project, "model", file), "utf8");
 
 describe("the tool list", () => {
-  test("offers the six tools that work today, each described", async () => {
+  test("offers the eight tools that work today, each described", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual([
       "read_docs",
@@ -87,6 +131,8 @@ describe("the tool list", () => {
       "build",
       "set_params",
       "compare",
+      "estimate",
+      "render",
     ]);
     for (const tool of tools) expect(tool.description?.length).toBeGreaterThan(40);
   });
@@ -105,6 +151,8 @@ describe("the tool list", () => {
       await call("set_params", { values: { Thickness: 5 } }),
       await call("compare", { from: 1, to: 2 }),
       await call("propose_requirements", { text: approved, reason: "First list" }),
+      await call("estimate", { formula: "AxialStress", inputs: { forceN: 1000 } }),
+      await call("estimate"),
     ];
     for (const { text } of replies) expect(text.split("\n").at(-1)).toStartWith("Next:");
   });
@@ -648,4 +696,128 @@ test("the model guide names every namespace the worker allows", async () => {
   );
   for (const name of own) expect(MODEL_GUIDE).toMatch(new RegExp(`(^|[ (])${name.replaceAll(".", "\\.")}[,. )]`, "m"));
   expect(MODEL_GUIDE).toContain("the collections");
+});
+
+describe("estimate", () => {
+  test("lists every formula with its inputs", async () => {
+    core.estimateResult = { ok: true, formulas: [AXIAL] };
+    const { text, isError } = await call("estimate");
+    expect(isError).toBe(false);
+    expect(text).toContain(
+      "- AxialStress: Axial stress, σ = F / A, in MPa. Inputs: forceN, areaMm2, widthMm, distanceMm",
+    );
+    expect(core.estimates).toEqual([{ formula: undefined, inputs: {} }]);
+  });
+
+  test("gives the value with its range, assumptions and source, and says it isn't a pass", async () => {
+    const inputs = { forceN: 1000, areaMm2: 80, widthMm: 10, distanceMm: 30 };
+    const { text, isError } = await call("estimate", { formula: "AxialStress", inputs });
+    expect(isError).toBe(false);
+    expect(text).toStartWith("Axial stress: σ = F / A = 12.5 MPa");
+    expect(text).toContain("Inputs      forceN=1000 areaMm2=80 widthMm=10 distanceMm=30");
+    expect(text).toContain("Valid when  At least one section width");
+    expect(text).toContain("Source      Mechanics of Materials");
+    expect(text).toContain("never a pass");
+    expect(core.estimates[0]).toEqual({ formula: "AxialStress", inputs });
+  });
+
+  test("explains an inconclusive estimate without inventing a value", async () => {
+    core.estimateResult = { ok: true, formulas: [], formula: AXIAL, inconclusiveReason: "Too near the load." };
+    const { text, isError } = await call("estimate", { formula: "AxialStress", inputs: { forceN: 1 } });
+    expect(isError).toBe(false);
+    expect(text).toStartWith("Axial stress: no value. Too near the load.");
+    expect(text).not.toMatch(/= \d/);
+  });
+
+  test("passes on the worker's refusal with a way forward", async () => {
+    core.estimateResult = { ok: false, message: 'There is no formula called "Teleport".' };
+    const { text, isError } = await call("estimate", { formula: "Teleport" });
+    expect(isError).toBe(true);
+    expect(text).toContain('There is no formula called "Teleport".');
+    expect(text).toContain("call estimate with no formula");
+  });
+
+  test("rounds to four significant figures", async () => {
+    core.estimateResult = { ok: true, formulas: [], formula: AXIAL, value: 12.3456789 };
+    const { text } = await call("estimate", { formula: "AxialStress", inputs: {} });
+    expect(text).toContain("= 12.35 MPa");
+  });
+});
+
+describe("render", () => {
+  async function images(args: Record<string, unknown> = {}) {
+    return (await client.callTool({ name: "render", arguments: args })) as CallToolResult;
+  }
+
+  test("draws an isometric view at 800 × 600 unless told otherwise", async () => {
+    const result = await images();
+    expect(core.renders).toEqual([{ views: [{ azimuthDeg: 45, elevationDeg: 35.264 }], widthPx: 800, heightPx: 600 }]);
+    const image = result.content.find((it) => it.type === "image");
+    expect(image).toEqual({ type: "image", data: Buffer.from(PNG).toString("base64"), mimeType: "image/png" });
+    const last = result.content.at(-1);
+    expect(last?.type === "text" && last.text).toContain("Next:");
+  });
+
+  test("takes named views, angles and a section, and labels each image", async () => {
+    const result = await images({
+      views: ["front", { azimuthDeg: 30, elevationDeg: 10 }],
+      section: { axis: "y", positionMm: 5 },
+      widthPx: 400,
+      heightPx: 300,
+    });
+    expect(core.renders[0]).toEqual({
+      views: [
+        { azimuthDeg: 0, elevationDeg: 0 },
+        { azimuthDeg: 30, elevationDeg: 10 },
+      ],
+      section: { axis: "y", positionMm: 5 },
+      widthPx: 400,
+      heightPx: 300,
+    });
+    const texts = result.content.filter((it) => it.type === "text").map((it) => (it.type === "text" ? it.text : ""));
+    expect(texts[0]).toBe("Azimuth 0°, elevation 0°, cut across y at 5 mm. 0.125 mm per pixel.");
+    expect(result.content.filter((it) => it.type === "image")).toHaveLength(2);
+  });
+
+  test("refuses views, sizes and sections it can't draw, without calling the worker", async () => {
+    for (const args of [
+      { views: [] },
+      { views: Array(7).fill("front") },
+      { views: ["sideways"] },
+      { views: [{ azimuthDeg: 0, elevationDeg: 91 }] },
+      { widthPx: 10 },
+      { heightPx: 5000 },
+      { section: { axis: "w", positionMm: 0 } },
+    ]) {
+      expect((await images(args)).isError).toBe(true);
+    }
+    expect(core.renders).toEqual([]);
+  });
+
+  test("says what to do when there is nothing to draw", async () => {
+    core.renderResult = async () => ({ ok: false, message: "There is no part to draw yet. Build it first." });
+    const result = await images();
+    expect(result.isError).toBe(true);
+    const [first] = result.content;
+    expect(first?.type === "text" && first.text).toContain("Build it first.");
+  });
+
+  test("passes the client's cancel through", async () => {
+    let started = () => {};
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    core.renderResult = () =>
+      new Promise((resolve) => {
+        started();
+        core.renderSignals[0]?.addEventListener("abort", () => resolve({ ok: false, message: "Cancelled." }));
+      });
+    const controller = new AbortController();
+    const call = client.callTool({ name: "render", arguments: {} }, { signal: controller.signal });
+    await running;
+    controller.abort();
+    await expect(call).rejects.toThrow();
+    await Bun.sleep(10);
+    expect(core.renderSignals[0]?.aborted).toBe(true);
+  });
 });

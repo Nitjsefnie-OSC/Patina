@@ -2,7 +2,7 @@
 // themselves are in packages/mcp. This file gives them the core's builds and versions.
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +11,7 @@ import { explain, runBuild, UsageError } from "./build.ts";
 import { readLimits } from "./project.ts";
 import { describeComparison } from "./version-commands.ts";
 import { compareVersions, ProjectVersions } from "./versions.ts";
-import { PatinaError } from "./worker.ts";
+import { GeometryWorker, PatinaError } from "./worker.ts";
 
 export const MCP_USAGE = `       patina mcp [--project <folder>]  Serve Patina's tools to an agent such as Claude Code, over MCP`;
 
@@ -41,10 +41,72 @@ async function refuseLink(path: string) {
   }
 }
 
-/** Builds and compares within one project, for the MCP tools. */
-export function projectCore(project: string, build: typeof runBuild = runBuild): Core {
+/** What estimate and render need from the geometry worker. */
+export type FormulaWorker = Pick<GeometryWorker, "estimate" | "render" | "close">;
+
+/** Runs `work` with a worker of its own, and turns a refusal into a message for the agent. */
+async function withWorker<T>(
+  start: () => Promise<FormulaWorker>,
+  work: (worker: FormulaWorker) => Promise<T>,
+): Promise<T | { ok: false; message: string }> {
+  let worker: FormulaWorker | undefined;
+  try {
+    worker = await start();
+    return await work(worker);
+  } catch (error) {
+    if (!(error instanceof PatinaError)) throw error;
+    return { ok: false, message: error.message };
+  } finally {
+    await worker?.close();
+  }
+}
+
+/** Builds, compares, estimates and draws within one project, for the MCP tools. */
+export function projectCore(
+  project: string,
+  build: typeof runBuild = runBuild,
+  startWorker: () => Promise<FormulaWorker> = () => GeometryWorker.start(),
+): Core {
   const versions = new ProjectVersions(project);
   return {
+    estimate: (formula, inputs) =>
+      withWorker(startWorker, async (worker) => {
+        const result = await worker.estimate({ ...(formula ? { formula } : {}), inputs });
+        return { ok: true as const, ...result };
+      }),
+    async render(request, signal) {
+      const stl = join(project, LAST_BUILD);
+      try {
+        await refuseLink(join(project, ".patina"));
+        await refuseLink(stl);
+      } catch (error) {
+        if (error instanceof PatinaError) return { ok: false, message: error.message };
+        throw error;
+      }
+      if (!statSync(stl, { throwIfNoEntry: false })?.isFile())
+        return { ok: false, message: "There is no part to draw yet. Build it first." };
+      const folder = await mkdtemp(join(tmpdir(), "patina-"));
+      try {
+        return await withWorker(startWorker, async (worker) => {
+          const running = worker.render({ stlPath: stl, outputFolder: folder, ...request });
+          const cancel = () => running.cancel();
+          signal.addEventListener("abort", cancel, { once: true });
+          try {
+            const { images } = await running.result;
+            const read = images.map(async (image) => ({
+              png: await readFile(image.path),
+              view: image.view,
+              mmPerPixel: image.mmPerPixel,
+            }));
+            return { ok: true as const, images: await Promise.all(read) };
+          } finally {
+            signal.removeEventListener("abort", cancel);
+          }
+        });
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
     async build({ voxelSizeMm, parameters }, onStage, signal) {
       const started = performance.now();
       let modelPath = "The model";
